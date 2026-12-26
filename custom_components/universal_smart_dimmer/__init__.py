@@ -1,0 +1,113 @@
+"""The Universal Smart Dimmer integration."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+from .const import DOMAIN
+from .domain import (
+    DimmerController,
+    EventSequencer,
+    EventSourceNormalizer,
+    EventType,
+    NormalizedButtonEvent,
+    validate_circuit_config,
+)
+from .event_adapter import HomeAssistantButtonEventAdapter
+
+if TYPE_CHECKING:
+    from homeassistant.config_entries import ConfigEntry
+    from homeassistant.core import HomeAssistant
+
+
+async def async_setup(hass: "HomeAssistant", config: dict[str, Any]) -> bool:
+    """Set up the integration."""
+    hass.data.setdefault(DOMAIN, {})
+    return True
+
+
+async def async_setup_entry(hass: "HomeAssistant", entry: "ConfigEntry") -> bool:
+    """Set up one circuit configuration."""
+    circuit = validate_circuit_config(dict(entry.data))
+    controllers = {
+        button.button_id: DimmerController(circuit.circuit_id)
+        for button in circuit.buttons
+    }
+
+    source_normalizer = EventSourceNormalizer()
+    source_normalizer.register_source(
+        "matter",
+        {
+            "initial_press": EventType.SINGLE_PRESS,
+            "double_press": EventType.DOUBLE_PRESS,
+            "triple_press": EventType.TRIPLE_PRESS,
+            "before_hold": EventType.BEFORE_HOLD,
+            "long_press": EventType.HOLD,
+            "hold": EventType.HOLD,
+            "release": EventType.AFTER_HOLD,
+            "long_release": EventType.AFTER_HOLD,
+        },
+    )
+    source_normalizer.register_source(
+        "generic",
+        {event_type.value: event_type for event_type in EventType},
+    )
+
+    source_name = str(
+        circuit.execution_parameters.get("event_source", "generic")
+    )
+    event_adapter = HomeAssistantButtonEventAdapter(
+        source_normalizer,
+        source_name,
+    )
+    sequencer = EventSequencer()
+
+    def handle_event(event: NormalizedButtonEvent) -> None:
+        if not sequencer.accept(event):
+            return
+        controller = controllers.get(event.button_id)
+        if controller is not None:
+            if event.event_type in (EventType.BEFORE_HOLD, EventType.HOLD):
+                controller.start(event)
+            elif event.event_type == EventType.AFTER_HOLD:
+                controller.stop(event)
+
+    subscriptions: list[object] = []
+    event_types = tuple(
+        str(event_type)
+        for event_type in circuit.execution_parameters.get("event_types", ())
+        if isinstance(event_type, str)
+    )
+    button_source_ids = {
+        str(button.source_id): button.button_id
+        for button in circuit.buttons
+        if button.source_id
+    }
+    if event_types and button_source_ids:
+        unsubscribe = event_adapter.async_subscribe(
+            hass,
+            event_types,
+            handle_event,
+            circuit.switch_id,
+            button_source_ids,
+        )
+        subscriptions.append(unsubscribe)
+
+    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = {
+        "circuit": circuit,
+        "controllers": controllers,
+        "event_adapter": event_adapter,
+        "subscriptions": subscriptions,
+    }
+    await hass.config_entries.async_forward_entry_setups(entry, [])
+    return True
+
+
+async def async_unload_entry(hass: "HomeAssistant", entry: "ConfigEntry") -> bool:
+    """Unload one circuit without affecting other circuits."""
+    unload_ok = await hass.config_entries.async_unload_platforms(entry, [])
+    if unload_ok:
+        runtime = hass.data[DOMAIN].pop(entry.entry_id)
+        for unsubscribe in runtime["subscriptions"]:
+            unsubscribe()
+    return unload_ok

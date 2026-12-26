@@ -1,0 +1,19 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Universal Smart Dimmer",
+        "description": "Eine dynamische Schaltung anlegen.",
+        "data": {
+          "name": "Name",
+          "switch_id": "Schalter",
+          "button_count": "Anzahl der Tasten"
+        }
+      }
+    },
+    "error": {
+      "invalid_button_count": "Sprint 1 unterstützt nur 1, 2 oder 4 Tasten.",
+      "invalid_input": "Die Konfiguration ist ungültig."
+    }
+  }
+}

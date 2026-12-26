@@ -1,0 +1,11 @@
+{
+  "domain": "universal_smart_dimmer",
+  "name": "Universal Smart Dimmer",
+  "codeowners": ["@mythico007"],
+  "config_flow": true,
+  "documentation": "https://github.com/mythico007/HA-Universal-Dimmer",
+  "iot_class": "local_push",
+  "integration_type": "device",
+  "issue_tracker": "https://github.com/mythico007/HA-Universal-Dimmer/issues",
+  "version": "0.1.0"
+}

@@ -1,0 +1,19 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Universal Smart Dimmer",
+        "description": "Create a dynamic switch circuit.",
+        "data": {
+          "name": "Name",
+          "switch_id": "Switch",
+          "button_count": "Number of buttons"
+        }
+      }
+    },
+    "error": {
+      "invalid_button_count": "Only 1, 2, or 4 buttons are supported in Sprint 1.",
+      "invalid_input": "The configuration is invalid."
+    }
+  }
+}
