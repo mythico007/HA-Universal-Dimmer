@@ -13,7 +13,7 @@ from .domain import (
 )
 
 if TYPE_CHECKING:
-    from homeassistant.core import Event, HomeAssistant
+    from homeassistant.core import Context, Event, HomeAssistant
 
 
 class HomeAssistantButtonEventAdapter:
@@ -92,24 +92,30 @@ class HomeAssistantButtonEventAdapter:
         self,
         hass: "HomeAssistant",
         event_types: tuple[str, ...],
-        callback: Callable[[NormalizedButtonEvent], None],
+        callback: Callable[[NormalizedButtonEvent, Context], None],
         configured_switch_id: str,
         button_source_ids: Mapping[str, str],
     ) -> Callable[[], None]:
-        def handle_event(event: "Event") -> None:
+        active = True
+
+        async def handle_event(event: "Event") -> None:
+            if not active:
+                return
             normalized = self.normalize_event(
                 configured_switch_id,
                 button_source_ids,
                 event.data,
             )
             if normalized is not None:
-                callback(normalized)
+                callback(normalized, event.context)
 
         for event_type in event_types:
             unsubscribe = hass.bus.async_listen(event_type, handle_event)
             self._subscriptions.append(unsubscribe)
 
         def unsubscribe_all() -> None:
+            nonlocal active
+            active = False
             for unsubscribe in tuple(self._subscriptions):
                 unsubscribe()
             self._subscriptions.clear()

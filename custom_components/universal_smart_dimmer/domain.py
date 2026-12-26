@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
+import re
 from typing import Iterable, Mapping, Protocol, Sequence
 import uuid
 
@@ -115,10 +116,13 @@ class ActionConfig:
     target: Mapping[str, object] = field(default_factory=dict)
     data: Mapping[str, object] = field(default_factory=dict)
     enabled: bool = True
+    continue_on_error: bool = False
 
     def __post_init__(self) -> None:
-        if not self.service.strip():
-            raise ConfigValidationError("Action service must not be empty")
+        if not re.fullmatch(r"[a-z0-9_]+\.[a-z0-9_]+", self.service):
+            raise ConfigValidationError(
+                "Action service must use the format domain.service"
+            )
 
     @classmethod
     def from_dict(cls, value: Mapping[str, object]) -> "ActionConfig":
@@ -128,11 +132,20 @@ class ActionConfig:
         target = value.get("target", {})
         data = value.get("data", {})
         enabled = value.get("enabled", True)
+        continue_on_error = value.get("continue_on_error", False)
         if not isinstance(target, Mapping) or not isinstance(data, Mapping):
             raise ConfigValidationError("Action target and data must be objects")
         if not isinstance(enabled, bool):
             raise ConfigValidationError("Action enabled must be boolean")
-        return cls(service=service, target=dict(target), data=dict(data), enabled=enabled)
+        if not isinstance(continue_on_error, bool):
+            raise ConfigValidationError("Action continue_on_error must be boolean")
+        return cls(
+            service=service,
+            target=dict(target),
+            data=dict(data),
+            enabled=enabled,
+            continue_on_error=continue_on_error,
+        )
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -140,6 +153,7 @@ class ActionConfig:
             "target": dict(self.target),
             "data": dict(self.data),
             "enabled": self.enabled,
+            "continue_on_error": self.continue_on_error,
         }
 
 

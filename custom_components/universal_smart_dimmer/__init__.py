@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING, Any
 
+from .actions import HomeAssistantActionDispatcher
 from .const import DOMAIN
 from .domain import (
     DimmerController,
@@ -17,7 +19,7 @@ from .event_adapter import HomeAssistantButtonEventAdapter
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
-    from homeassistant.core import HomeAssistant
+    from homeassistant.core import Context, HomeAssistant
 
 
 async def async_setup(hass: "HomeAssistant", config: dict[str, Any]) -> bool:
@@ -61,8 +63,12 @@ async def async_setup_entry(hass: "HomeAssistant", entry: "ConfigEntry") -> bool
         source_name,
     )
     sequencer = EventSequencer()
+    dispatcher = HomeAssistantActionDispatcher(hass, circuit)
+    tasks: set[asyncio.Task[None]] = set()
 
-    def handle_event(event: NormalizedButtonEvent) -> None:
+    def handle_event(event: NormalizedButtonEvent, context: Context) -> None:
+        if not circuit.active:
+            return
         if not sequencer.accept(event):
             return
         controller = controllers.get(event.button_id)
@@ -71,6 +77,9 @@ async def async_setup_entry(hass: "HomeAssistant", entry: "ConfigEntry") -> bool
                 controller.start(event)
             elif event.event_type == EventType.AFTER_HOLD:
                 controller.stop(event)
+            task = hass.async_create_task(dispatcher.dispatch_event(event, context))
+            tasks.add(task)
+            task.add_done_callback(tasks.discard)
 
     subscriptions: list[object] = []
     event_types = tuple(
@@ -98,16 +107,19 @@ async def async_setup_entry(hass: "HomeAssistant", entry: "ConfigEntry") -> bool
         "controllers": controllers,
         "event_adapter": event_adapter,
         "subscriptions": subscriptions,
+        "tasks": tasks,
     }
-    await hass.config_entries.async_forward_entry_setups(entry, [])
     return True
 
 
 async def async_unload_entry(hass: "HomeAssistant", entry: "ConfigEntry") -> bool:
     """Unload one circuit without affecting other circuits."""
-    unload_ok = await hass.config_entries.async_unload_platforms(entry, [])
-    if unload_ok:
-        runtime = hass.data[DOMAIN].pop(entry.entry_id)
-        for unsubscribe in runtime["subscriptions"]:
-            unsubscribe()
-    return unload_ok
+    runtime = hass.data[DOMAIN].pop(entry.entry_id)
+    for unsubscribe in runtime["subscriptions"]:
+        unsubscribe()
+    tasks = tuple(runtime["tasks"])
+    for task in tasks:
+        task.cancel()
+    if tasks:
+        await asyncio.gather(*tasks, return_exceptions=True)
+    return True
