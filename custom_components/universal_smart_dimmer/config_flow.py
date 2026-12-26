@@ -412,6 +412,10 @@ class _CircuitEditor:
                 self._button_id = user_input["button"]
                 self._event_type = user_input["event"]
                 self._action_draft = None
+                self._action_base = None
+                self._action_approved_draft = None
+                self._action_replace_unsupported = False
+                self._action_recheck_notice = False
                 return await self.async_step_action_list()
             errors["base"] = "invalid_input"
         schema = vol.Schema(
@@ -454,6 +458,10 @@ class _CircuitEditor:
         if user_input is not None and user_input.get("assignment") in choices:
             self._button_id, self._event_type = choices[user_input["assignment"]]
             self._action_draft = None
+            self._action_base = None
+            self._action_approved_draft = None
+            self._action_replace_unsupported = False
+            self._action_recheck_notice = False
             return await self.async_step_action_list()
         return self.async_show_form(
             step_id="overview",
@@ -489,9 +497,33 @@ class _CircuitEditor:
 
     async def async_step_action_list(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         data = self._data()
-        button = next(item for item in data["buttons"] if item["button_id"] == self._button_id)
+        button = next((item for item in data["buttons"] if item["button_id"] == self._button_id), None)
+        if button is None:
+            if user_input is not None and user_input.get("reload_existing") is True:
+                self._action_draft = None
+                return await self.async_step_action()
+            if user_input is not None:
+                self._action_draft = deepcopy(user_input["actions"])
+            return self.async_show_form(
+                step_id="action_list",
+                data_schema=vol.Schema({
+                    vol.Required("actions", default=deepcopy(self._action_draft or [])): selector.ActionSelector(),
+                    vol.Optional("reload_existing", default=False): bool,
+                }),
+                errors={"base": "action_edit_conflict"},
+            )
         mappings = button.setdefault("event_actions", {})
-        current = _selector_actions(mappings.get(self._event_type, []))
+        existing = mappings.get(self._event_type, [])
+        if self._action_base is None:
+            self._action_base = deepcopy(existing)
+        if user_input is not None and user_input.get("reload_existing") is True:
+            self._action_base = deepcopy(existing)
+            self._action_draft = None
+            self._action_approved_draft = None
+            self._action_replace_unsupported = False
+            self._action_recheck_notice = False
+            return await self.async_step_action_list()
+        current = _selector_actions(existing)
         errors: dict[str, str] = {}
         try:
             _stored_actions(current)
@@ -502,8 +534,31 @@ class _CircuitEditor:
 
         if user_input is None and getattr(self, "_action_draft", None) is not None:
             current = deepcopy(self._action_draft)
+        conflict = existing != self._action_base
         if user_input is not None:
-            if unsupported_existing and user_input.get("replace_unsupported") is not True:
+            self._action_draft = deepcopy(user_input["actions"])
+            self._action_replace_unsupported = user_input.get("replace_unsupported") is True
+            if conflict:
+                errors["base"] = "action_edit_conflict"
+                self._action_recheck_notice = False
+                current = user_input["actions"]
+            elif user_input.get("remove_one") is True:
+                if not isinstance(self._action_draft, list) or not all(
+                    isinstance(item, dict) for item in self._action_draft
+                ):
+                    errors["base"] = "invalid_actions"
+                    current = user_input["actions"]
+                elif not self._action_draft:
+                    errors["base"] = "action_remove_empty"
+                    current = user_input["actions"]
+                else:
+                    prior = self._action_approved_draft
+                    if prior is None:
+                        prior = _selector_actions(self._action_base)
+                    self._action_remove_needs_save_confirm = len(self._action_draft) < len(prior)
+                    self._action_approved_draft = None
+                    return await self.async_step_action_remove()
+            elif unsupported_existing and not self._action_replace_unsupported:
                 current = user_input["actions"]
             else:
                 try:
@@ -529,23 +584,113 @@ class _CircuitEditor:
                             else:
                                 errors["base"] = "action_test_failed"
                             current = user_input["actions"]
+                        elif len(actions) < len(self._action_base) and (
+                            user_input["actions"] != self._action_approved_draft
+                        ):
+                            self._action_save_revision = deepcopy(user_input["actions"])
+                            return await self.async_step_action_save_confirm()
                         else:
-                            self._action_draft = None
-                            return self._save(data)
+                            result = self._save(data)
+                            if result.get("step_id") == "save_inactive":
+                                self._pending_action_base = self._data()
+                            else:
+                                self._action_draft = None
+                            return result
                     except ConfigValidationError:
                         errors["base"] = "dimming_conflict"
                         current = user_input["actions"]
+        if conflict:
+            errors["base"] = "action_edit_conflict"
+        elif getattr(self, "_action_recheck_notice", False):
+            errors["base"] = "action_data_changed"
+            self._action_recheck_notice = False
         fields: dict[Any, Any] = {
             vol.Required("actions", default=current): selector.ActionSelector(),
             vol.Optional("test_only", default=False): bool,
+            vol.Optional("remove_one", default=False): bool,
         }
+        if conflict:
+            fields[vol.Optional("reload_existing", default=False)] = bool
         if unsupported_existing:
             fields[vol.Optional(
                 "replace_unsupported",
-                default=(user_input or {}).get("replace_unsupported", False),
+                default=(user_input or {}).get("replace_unsupported", self._action_replace_unsupported),
             )] = bool
         schema = vol.Schema(fields)
         return self.async_show_form(step_id="action_list", data_schema=schema, errors=errors)
+
+    def _action_base_matches(self) -> bool:
+        button = next(
+            (item for item in self._data()["buttons"] if item["button_id"] == self._button_id), None
+        )
+        return button is not None and button.get("event_actions", {}).get(self._event_type, []) == self._action_base
+
+    async def async_step_action_remove(
+        self, user_input: dict[str, Any] | None = None, *, error: str | None = None
+    ) -> FlowResult:
+        if not self._action_base_matches():
+            return await self.async_step_action_list()
+        if user_input is not None:
+            if user_input.get("back_to_editor") is True:
+                return await self.async_step_action_list()
+            selection = user_input.get("action_index")
+            valid = {str(index): index for index in range(len(self._action_draft))}
+            if selection in valid:
+                self._action_remove_index = valid[selection]
+                self._action_remove_revision = deepcopy(self._action_draft)
+                return await self.async_step_action_remove_confirm()
+            error = "invalid_input"
+        options = [
+            {"value": str(index), "label": f"{index + 1}: {action.get('alias') or action.get('action') or action.get('service') or '-'}"}
+            for index, action in enumerate(self._action_draft)
+        ]
+        return self.async_show_form(
+            step_id="action_remove",
+            data_schema=vol.Schema({
+                vol.Optional("action_index"): selector.SelectSelector({"options": options}),
+                vol.Optional("back_to_editor", default=False): bool,
+            }),
+            errors={"base": error} if error else {},
+        )
+
+    async def async_step_action_remove_confirm(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        if not self._action_base_matches():
+            return await self.async_step_action_list()
+        if self._action_draft != self._action_remove_revision:
+            return await self.async_step_action_remove(error="action_remove_changed")
+        if user_input is not None and isinstance(user_input.get("confirm"), bool):
+            if user_input["confirm"]:
+                self._action_draft.pop(self._action_remove_index)
+                if not self._action_remove_needs_save_confirm:
+                    self._action_approved_draft = deepcopy(self._action_draft)
+            return await self.async_step_action_list()
+        action = self._action_draft[self._action_remove_index]
+        label = action.get("alias") or action.get("action") or action.get("service") or "-"
+        return self.async_show_form(
+            step_id="action_remove_confirm",
+            data_schema=vol.Schema({vol.Required("confirm", default=False): bool}),
+            description_placeholders={"action": _markdown_text(f"{self._action_remove_index + 1}: {label}")},
+            errors={"base": "invalid_input"} if user_input is not None else {},
+        )
+
+    async def async_step_action_save_confirm(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        if not self._action_base_matches():
+            return await self.async_step_action_list()
+        if self._action_draft != self._action_save_revision:
+            return await self.async_step_action_list()
+        if user_input is not None and isinstance(user_input.get("confirm"), bool):
+            if user_input["confirm"]:
+                self._action_approved_draft = deepcopy(self._action_draft)
+                return await self.async_step_action_list({
+                    "actions": deepcopy(self._action_draft),
+                    "replace_unsupported": self._action_replace_unsupported,
+                })
+            return await self.async_step_action_list()
+        return self.async_show_form(
+            step_id="action_save_confirm",
+            data_schema=vol.Schema({vol.Required("confirm", default=False): bool}),
+            errors={"base": "invalid_input"} if user_input is not None else {},
+        )
 
     async def async_step_action_test_success(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         if user_input is not None:
@@ -830,6 +975,7 @@ class UniversalSmartDimmerOptionsFlow(_CircuitEditor, config_entries.OptionsFlow
         return deepcopy(dict(self.config_entry.options.get("circuit", self.config_entry.data)))
 
     def _save(self, data: dict[str, Any]) -> FlowResult:
+        self._pending_action_base = None
         validate_circuit_config(data)
         if data.get("active", True):
             issues = _activation_issues(self.hass, data)
@@ -850,10 +996,15 @@ class UniversalSmartDimmerOptionsFlow(_CircuitEditor, config_entries.OptionsFlow
 
     async def async_step_save_inactive(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         if user_input is not None and user_input.get("save_inactive") is True:
+            if self._pending_action_base is not None and self._data() != self._pending_action_base:
+                self._pending_action_base = None
+                self._action_recheck_notice = True
+                return await self.async_step_action_list()
             data = deepcopy(self._pending_data)
             data["active"] = False
             return self._save(data)
         if user_input is not None:
+            self._pending_action_base = None
             return await self.async_step_init()
         return self._save(self._pending_data)
 

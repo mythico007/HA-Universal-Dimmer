@@ -7,7 +7,10 @@
       "event_entity_mapping": {"title": "Ereignistypen zuordnen", "description": "Für jedes Quellereignis unten ein normalisiertes Ereignis auswählen. Unbekannte Namen sind zunächst auf Ignorieren gesetzt; nur für dieses Gerät überprüfte Bedeutungen zuordnen. (!) markiert einen nicht mehr angebotenen Namen. Ignorieren entfernt die Zuordnung.\n\n{summary}", "data": {"suggest_other_buttons": "Quellen für weitere Tasten anhand dieser Zuordnung vorschlagen"}},
       "source_suggestions": {"title": "Tastenquellen-Vorschläge prüfen", "description": "Vor der Übernahme jede physische Taste und Ereignisbedeutung prüfen. Nummerierte Entitäts-IDs beweisen nicht die Reihenfolge der physischen Tasten. Vorgeschlagen werden nur unbelegte Tasten mit identischen angebotenen Ereignissen; '-' bedeutet, dass keine gefunden wurden. Bestehende Quellen und Zuordnungen werden nicht überschrieben.\n\nQuellen:\n{summary}\n\nZu kopierende Ereigniszuordnung:\n{mapping}", "data": {"apply_suggestions": "Vorgeschlagene Quellen und Ereigniszuordnung übernehmen"}},
       "action": {"title": "Tastenereignis auswählen", "description": "Es können nur Home-Assistant-Dienstaktionen gespeichert werden. Geräteaktionen und Automatisierungsbausteine werden nicht unterstützt.", "data": {"button": "Taste", "event": "Ereignis"}},
-      "action_list": {"title": "Aktionsreihenfolge", "description": "Dienstaktionen wie light.turn_on auswählen. Der Editor bietet auch Geräteaktionen und Automatisierungsbausteine an; diese sowie Templates und Antwortvariablen können nicht gespeichert werden. Der Test führt aktive Aktionen tatsächlich aus, ohne sie zu speichern. Alle Aktionen entfernen, um die Zuordnung zu löschen.", "data": {"actions": "Aktionen", "test_only": "Test ohne Speichern ausführen", "replace_unsupported": "Bestehende Zuordnung einschließlich nicht unterstützter Felder ersetzen"}},
+      "action_list": {"title": "Aktionsreihenfolge", "description": "Dienstaktionen wie light.turn_on auswählen. Geräteaktionen, Automatisierungsbausteine, Templates und Antwortvariablen können nicht gespeichert werden. Der Test führt aktive Aktionen tatsächlich aus, ohne sie zu speichern. Zum Entfernen einer einzelnen Aktion die entsprechende Option auswählen und fortfahren; die Auswahl bestätigen und anschließend hier speichern.", "data": {"actions": "Aktionen", "test_only": "Test ohne Speichern ausführen", "remove_one": "Eine zu entfernende Aktion auswählen", "reload_existing": "Diesen Entwurf verwerfen und aktuelle Zuordnung laden", "replace_unsupported": "Bestehende Zuordnung einschließlich nicht unterstützter Felder ersetzen"}},
+      "action_remove": {"title": "Zu entfernende Aktion auswählen", "description": "Eine Aktion auswählen und fortfahren oder ohne Entfernung zum Editor zurückkehren.", "data": {"action_index": "Aktion", "back_to_editor": "Zum Editor zurückkehren"}},
+      "action_remove_confirm": {"title": "Aktion entfernen bestätigen", "description": "{action} aus dem Entwurf entfernen? Ohne Bestätigung bleibt die Aktion erhalten. Danach im Aktionseditor speichern.", "data": {"confirm": "Diese Aktion aus dem Entwurf entfernen"}},
+      "action_save_confirm": {"title": "Entfernte Aktionen bestätigen", "description": "Die bearbeitete Liste enthält weniger gespeicherte Aktionen. Zum Speichern bestätigen oder ohne Bestätigung zum Editor zurückkehren.", "data": {"confirm": "Bearbeitete Aktionsliste speichern"}},
       "action_test_success": {"title": "Aktionstest erfolgreich", "description": "Alle aktiven Aktionen wurden ausgeführt. Änderungen wurden nicht gespeichert; weiter führt zurück zum Editor."},
       "guided_dimming": {"title": "Taste zum Dimmen auswählen", "description": "Der Assistent erstellt eine eigenständige Dimmzuordnung und ersetzt ein gegebenenfalls zugewiesenes Profil.", "data": {"button": "Taste"}},
       "guided_dimming_mode": {"title": "Dimmmodus", "description": "Halten startet die Dimmung; das zugehörige Loslassen stoppt sie.", "data": {"direction": "Richtung", "color_mode": "Farbmodus"}},
@@ -78,6 +81,10 @@
       "source_suggestions_conflict": "Die Konfiguration wurde während der Prüfung geändert. Zum erneuten Auswählen einer Taste bestätigen; diese Bearbeitung wurde nicht gespeichert.",
       "source_suggestions_template_changed": "Die Vorlagenquelle oder ihre angebotenen Ereignisse haben sich geändert. Zum erneuten Auswählen einer Taste bestätigen; diese Bearbeitung wurde nicht gespeichert.",
       "invalid_actions": "Es wurde nichts gespeichert. Nicht unterstützte Aktionen, Felder, Templates oder Antwortvariablen entfernen und nur Dienstaktionen verwenden.",
+      "action_remove_empty": "Es sind keine Aktionen zum Entfernen vorhanden.",
+      "action_remove_changed": "Der Entwurf wurde geändert. Die Aktion erneut auswählen.",
+      "action_edit_conflict": "Diese Taste oder ihre Aktionen wurden anderweitig geändert. Der Entwurf wurde nicht gespeichert. Bei Bedarf kopieren, dann zum Verwerfen und Laden der aktuellen Zuordnung die entsprechende Option auswählen.",
+      "action_data_changed": "Die Konfiguration wurde während des Speicherns geändert. Den erhaltenen Entwurf prüfen und erneut speichern.",
       "action_test_empty": "Für einen Test mindestens eine aktive Aktion hinzufügen.",
       "action_test_failed": "Mindestens eine Aktion ist fehlgeschlagen. Es wurde nichts gespeichert; Details stehen im Home-Assistant-Protokoll.",
       "unsupported_existing_actions": "Die bestehende Zuordnung enthält nicht unterstützte Felder oder Templates. Aktionen prüfen und das Ersetzen ausdrücklich bestätigen, um unbeabsichtigten Datenverlust zu vermeiden.",
@@ -149,13 +156,18 @@
       },
       "action_list": {
         "title": "Aktionsreihenfolge",
-        "description": "Dienstaktionen wie light.turn_on auswählen. Der Editor bietet auch Geräteaktionen und Automatisierungsbausteine an; diese sowie Templates und Antwortvariablen können nicht gespeichert werden. Der Test führt aktive Aktionen tatsächlich aus, ohne sie zu speichern. Alle Aktionen entfernen, um die Zuordnung zu löschen.",
+        "description": "Dienstaktionen wie light.turn_on auswählen. Geräteaktionen, Automatisierungsbausteine, Templates und Antwortvariablen können nicht gespeichert werden. Der Test führt aktive Aktionen tatsächlich aus, ohne sie zu speichern. Zum Entfernen einer einzelnen Aktion die entsprechende Option auswählen und fortfahren; die Auswahl bestätigen und anschließend hier speichern.",
         "data": {
           "actions": "Aktionen",
           "test_only": "Test ohne Speichern ausführen",
+          "remove_one": "Eine zu entfernende Aktion auswählen",
+          "reload_existing": "Diesen Entwurf verwerfen und aktuelle Zuordnung laden",
           "replace_unsupported": "Bestehende Zuordnung einschließlich nicht unterstützter Felder ersetzen"
         }
       },
+      "action_remove": {"title": "Zu entfernende Aktion auswählen", "description": "Eine Aktion auswählen und fortfahren oder ohne Entfernung zum Editor zurückkehren.", "data": {"action_index": "Aktion", "back_to_editor": "Zum Editor zurückkehren"}},
+      "action_remove_confirm": {"title": "Aktion entfernen bestätigen", "description": "{action} aus dem Entwurf entfernen? Ohne Bestätigung bleibt die Aktion erhalten. Danach im Aktionseditor speichern.", "data": {"confirm": "Diese Aktion aus dem Entwurf entfernen"}},
+      "action_save_confirm": {"title": "Entfernte Aktionen bestätigen", "description": "Die bearbeitete Liste enthält weniger gespeicherte Aktionen. Zum Speichern bestätigen oder ohne Bestätigung zum Editor zurückkehren.", "data": {"confirm": "Bearbeitete Aktionsliste speichern"}},
       "action_test_success": {
         "title": "Aktionstest erfolgreich",
         "description": "Alle aktiven Aktionen wurden ausgeführt. Änderungen wurden nicht gespeichert; weiter führt zurück zum Editor."
@@ -248,6 +260,10 @@
       "source_suggestions_conflict": "Die Konfiguration wurde während der Prüfung geändert. Zum erneuten Auswählen einer Taste bestätigen; diese Bearbeitung wurde nicht gespeichert.",
       "source_suggestions_template_changed": "Die Vorlagenquelle oder ihre angebotenen Ereignisse haben sich geändert. Zum erneuten Auswählen einer Taste bestätigen; diese Bearbeitung wurde nicht gespeichert.",
       "invalid_actions": "Es wurde nichts gespeichert. Nicht unterstützte Aktionen, Felder, Templates oder Antwortvariablen entfernen und nur Dienstaktionen verwenden.",
+      "action_remove_empty": "Es sind keine Aktionen zum Entfernen vorhanden.",
+      "action_remove_changed": "Der Entwurf wurde geändert. Die Aktion erneut auswählen.",
+      "action_edit_conflict": "Diese Taste oder ihre Aktionen wurden anderweitig geändert. Der Entwurf wurde nicht gespeichert. Bei Bedarf kopieren, dann zum Verwerfen und Laden der aktuellen Zuordnung die entsprechende Option auswählen.",
+      "action_data_changed": "Die Konfiguration wurde während des Speicherns geändert. Den erhaltenen Entwurf prüfen und erneut speichern.",
       "action_test_empty": "Für einen Test mindestens eine aktive Aktion hinzufügen.",
       "action_test_failed": "Mindestens eine Aktion ist fehlgeschlagen. Es wurde nichts gespeichert; Details stehen im Home-Assistant-Protokoll.",
       "unsupported_existing_actions": "Die bestehende Zuordnung enthält nicht unterstützte Felder oder Templates. Aktionen prüfen und das Ersetzen ausdrücklich bestätigen, um unbeabsichtigten Datenverlust zu vermeiden.",

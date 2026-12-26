@@ -155,9 +155,13 @@ the example below; devices can behave differently.
 4. Choose **Assign actions**, select a button and normalized event, and use the
    action editor to add and reorder service actions, for example `light.turn_on`
    targeting `light.example_lamp`, or `scene.turn_on` with its target. Actions
-   may be disabled or configured to continue on error. Remove all actions to
-   clear the assignment. Repeat for other events, or choose **Continue to
-   dimming** without adding actions.
+   may be disabled or configured to continue on error. To remove one action,
+   select **Select an action to remove**, choose it, and confirm the removal.
+   This changes only the draft; submit the action editor afterward to save.
+   Returning without confirmation retains the action. Removing saved actions
+   directly in the editor also requires confirmation when the list is shorter.
+   Repeat for other events, or choose **Continue to dimming** without adding
+   actions.
 5. Optionally configure direct dimming or create and assign reusable profiles.
    Choose **Assign direct dimming**, select a button, direction and color mode,
    then select an existing light such as `light.example_lamp` and its parameters.
@@ -210,7 +214,10 @@ before confirming. The advanced dimming and profile editors still use JSON.
 The form checks the action service format and duplicate source IDs when saving.
 
 Use **Button assignments** to see a button/event table and select an assignment
-for editing in the options flow. Administrators can also open **Universal
+for editing in the options flow. Individual actions can be removed using the
+confirmed draft workflow above. If another editor changes the same assignment,
+your draft is retained but cannot overwrite it; copy any needed edits before
+explicitly reloading the current assignment. Administrators can also open **Universal
 Smart Dimmer** in the sidebar for a clickable button/event matrix and edit an
 assignment directly. The matrix uses Home Assistant's action selector when it
 is already loaded; otherwise its built-in service editor supports ordering,

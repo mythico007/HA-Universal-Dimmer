@@ -1057,10 +1057,256 @@ def test_action_editor_preserves_other_assignments_and_supports_clear(options_fl
             "light.turn_on", "scene.turn_on"
         ]
         await flow.async_step_action({"button": "button_1", "event": "single_press"})
-        save(flow, await flow.async_step_action_list({"actions": []}))
+        assert (await flow.async_step_action_list({"actions": []}))["step_id"] == "action_save_confirm"
+        save(flow, await flow.async_step_action_save_confirm({"confirm": True}))
         data = flow.config_entry.options["circuit"]
         assert data["buttons"][0]["event_actions"]["single_press"] == []
         assert data["buttons"][1]["event_actions"]["hold"][0]["service"] == "switch.toggle"
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("wizard", [False, True])
+def test_remove_individual_actions_preserves_draft_and_other_assignments(options_flow, wizard):
+    async def run():
+        module = sys.modules["custom_components.universal_smart_dimmer.config_flow"]
+        if wizard:
+            flow = module.UniversalSmartDimmerConfigFlow()
+            flow.hass = options_flow.hass
+            await flow.async_step_user({"name": "Room", "switch_id": "manual", "button_count": 2})
+            await flow.async_step_source({"event_source": "generic", "event_types": ["remote_event"]})
+            flow._setup_stage = "actions"
+            data = flow._draft
+        else:
+            flow = options_flow
+            data = flow.config_entry.data
+        original = [
+            {"service": "light.turn_on", "alias": "First"},
+            {"service": "scene.turn_on", "alias": "Second"},
+            {"service": "switch.toggle", "metadata": {"source": "keep"}},
+        ]
+        data["buttons"][0]["event_actions"]["single_press"] = deepcopy(original)
+        data["buttons"][0]["event_actions"]["double_press"] = [{"service": "light.turn_off"}]
+        data["buttons"][1]["event_actions"]["hold"] = [{"service": "switch.turn_off"}]
+        before = flow._data()
+        editor = await flow.async_step_action({"button": "button_1", "event": "single_press"})
+        draft = deepcopy(default_for(editor["data_schema"], "actions"))
+        draft[0]["data"] = {"brightness": 100}
+        draft.append({"action": "light.turn_off", "alias": "Unsaved"})
+        selection = await flow.async_step_action_list({
+            "actions": draft, "remove_one": True, "test_only": True
+        })
+        assert selection["step_id"] == "action_remove"
+        assert len(selection["data_schema"]["action_index"].config["options"]) == 4
+        assert (await flow.async_step_action_remove({}))["errors"]["base"] == "invalid_input"
+        confirmation = await flow.async_step_action_remove({"action_index": "1"})
+        assert "Second" in confirmation["description_placeholders"]["action"]
+        assert default_for(confirmation["data_schema"], "confirm") is False
+        editor = await flow.async_step_action_remove_confirm({"confirm": False})
+        assert default_for(editor["data_schema"], "actions") == draft
+        assert flow._data() == before
+        await flow.async_step_action_list({"actions": draft, "remove_one": True})
+        await flow.async_step_action_remove({"action_index": "1"})
+        editor = await flow.async_step_action_remove_confirm({"confirm": True})
+        expected = [draft[0], draft[2], draft[3]]
+        assert default_for(editor["data_schema"], "actions") == expected
+        assert flow._data() == before
+        result = await flow.async_step_action_list({"actions": expected})
+        if not wizard:
+            save(flow, result)
+        else:
+            assert result["step_id"] == "setup_actions"
+        after = flow._data()
+        assert after["buttons"][0]["event_actions"]["single_press"] == [
+            {"service": "light.turn_on", "alias": "First", "data": {"brightness": 100}},
+            original[2],
+            {"service": "light.turn_off", "alias": "Unsaved"},
+        ]
+        assert after["buttons"][0]["event_actions"]["double_press"] == before["buttons"][0]["event_actions"]["double_press"]
+        assert after["buttons"][1] == before["buttons"][1]
+
+    asyncio.run(run())
+
+
+def test_action_removal_back_repeated_and_direct_editor_confirmation(options_flow):
+    async def run():
+        flow = options_flow
+        flow.config_entry.data["buttons"][0]["event_actions"]["single_press"] = [
+            {"service": "light.turn_on"}, {"service": "light.turn_off"},
+            {"service": "scene.turn_on"},
+        ]
+        editor = await flow.async_step_action({"button": "button_1", "event": "single_press"})
+        draft = default_for(editor["data_schema"], "actions")
+        await flow.async_step_action_list({"actions": draft, "remove_one": True})
+        editor = await flow.async_step_action_remove({"back_to_editor": True})
+        assert default_for(editor["data_schema"], "actions") == draft
+        for index in ("1", "0"):
+            await flow.async_step_action_list({"actions": draft, "remove_one": True})
+            await flow.async_step_action_remove({"action_index": index})
+            editor = await flow.async_step_action_remove_confirm({"confirm": True})
+            draft = default_for(editor["data_schema"], "actions")
+        assert draft == [{"action": "scene.turn_on"}]
+        assert len(flow.config_entry.data["buttons"][0]["event_actions"]["single_press"]) == 3
+        save(flow, await flow.async_step_action_list({"actions": draft}))
+        assert flow._data()["buttons"][0]["event_actions"]["single_press"] == [{"service": "scene.turn_on"}]
+
+        await flow.async_step_action({"button": "button_1", "event": "single_press"})
+        assert (await flow.async_step_action_list({"actions": []}))["step_id"] == "action_save_confirm"
+        assert (await flow.async_step_action_save_confirm({"confirm": False}))["step_id"] == "action_list"
+        assert flow._data()["buttons"][0]["event_actions"]["single_press"] == [{"service": "scene.turn_on"}]
+        assert (await flow.async_step_action_list({"actions": []}))["step_id"] == "action_save_confirm"
+        save(flow, await flow.async_step_action_save_confirm({"confirm": True}))
+        assert flow._data()["buttons"][0]["event_actions"]["single_press"] == []
+        await flow.async_step_action({"button": "button_1", "event": "single_press"})
+        assert (await flow.async_step_action_list({"actions": [], "remove_one": True}))["errors"]["base"] == "action_remove_empty"
+
+    asyncio.run(run())
+
+
+def test_individual_confirmation_does_not_authorize_another_direct_deletion(options_flow):
+    async def run():
+        flow = options_flow
+        flow.config_entry.data["buttons"][0]["event_actions"]["single_press"] = [
+            {"service": "light.turn_on"}, {"service": "light.turn_off"},
+            {"service": "scene.turn_on"},
+        ]
+        editor = await flow.async_step_action({"button": "button_1", "event": "single_press"})
+        draft = default_for(editor["data_schema"], "actions")
+        draft.pop(0)
+        await flow.async_step_action_list({"actions": draft, "remove_one": True})
+        await flow.async_step_action_remove({"action_index": "0"})
+        editor = await flow.async_step_action_remove_confirm({"confirm": True})
+        remaining = default_for(editor["data_schema"], "actions")
+        assert remaining == [{"action": "scene.turn_on"}]
+        assert (await flow.async_step_action_list({"actions": remaining}))["step_id"] == "action_save_confirm"
+        assert len(flow.config_entry.data["buttons"][0]["event_actions"]["single_press"]) == 3
+        save(flow, await flow.async_step_action_save_confirm({"confirm": True}))
+        assert flow._data()["buttons"][0]["event_actions"]["single_press"] == [{"service": "scene.turn_on"}]
+
+    asyncio.run(run())
+
+
+def test_action_removal_conflict_preserves_draft_and_requires_explicit_reload(options_flow):
+    async def run():
+        flow = options_flow
+        flow.config_entry.options = {"circuit": deepcopy(flow.config_entry.data)}
+        data = flow.config_entry.options["circuit"]
+        data["buttons"][0]["event_actions"]["single_press"] = [
+            {"service": "light.turn_on"}, {"service": "scene.turn_on"}
+        ]
+        editor = await flow.async_step_action({"button": "button_1", "event": "single_press"})
+        draft = default_for(editor["data_schema"], "actions")
+        await flow.async_step_action_list({"actions": draft, "remove_one": True})
+        await flow.async_step_action_remove({"action_index": "0"})
+        external = [{"service": "switch.toggle"}]
+        data["buttons"][0]["event_actions"]["single_press"] = external
+        result = await flow.async_step_action_remove_confirm({"confirm": True})
+        assert result["errors"]["base"] == "action_edit_conflict"
+        assert default_for(result["data_schema"], "actions") == draft
+        assert default_for(result["data_schema"], "reload_existing") is False
+        assert data["buttons"][0]["event_actions"]["single_press"] == external
+        result = await flow.async_step_action_list({"actions": draft})
+        assert result["errors"]["base"] == "action_edit_conflict"
+        editor = await flow.async_step_action_list({"actions": draft, "reload_existing": True})
+        assert default_for(editor["data_schema"], "actions") == [{"action": "switch.toggle"}]
+        assert data["buttons"][0]["event_actions"]["single_press"] == external
+
+    asyncio.run(run())
+
+
+def test_action_removal_detects_stale_confirmation_and_keeps_other_event_changes(options_flow):
+    async def run():
+        flow = options_flow
+        flow.config_entry.options = {"circuit": deepcopy(flow.config_entry.data)}
+        data = flow.config_entry.options["circuit"]
+        data["buttons"][0]["event_actions"]["single_press"] = [
+            {"service": "light.turn_on"}, {"service": "scene.turn_on"}
+        ]
+        editor = await flow.async_step_action({"button": "button_1", "event": "single_press"})
+        draft = default_for(editor["data_schema"], "actions")
+        await flow.async_step_action_list({"actions": draft, "remove_one": True})
+        await flow.async_step_action_remove({"action_index": "0"})
+        flow._action_draft.append({"action": "switch.toggle"})
+        result = await flow.async_step_action_remove_confirm({"confirm": True})
+        assert result["errors"]["base"] == "action_remove_changed"
+        assert len(flow._action_draft) == 3
+        await flow.async_step_action_remove({"action_index": "0"})
+        editor = await flow.async_step_action_remove_confirm({"confirm": True})
+        data["buttons"][1]["event_actions"]["hold"] = [{"service": "light.turn_off"}]
+        save(flow, await flow.async_step_action_list({
+            "actions": default_for(editor["data_schema"], "actions")
+        }))
+        assert flow._data()["buttons"][1]["event_actions"]["hold"] == [{"service": "light.turn_off"}]
+
+    asyncio.run(run())
+
+
+def test_action_removal_rechecks_pending_inactive_save(options_flow):
+    async def run():
+        flow = options_flow
+        data = flow.config_entry.data
+        data["active"] = True
+        data["execution_parameters"].update(event_source="generic", event_types=["test_event"])
+        data["buttons"][0]["source_id"] = "key_1"
+        data["buttons"][0]["event_actions"]["single_press"] = [
+            {"service": "light.turn_on"}, {"service": "missing.run"}
+        ]
+        flow.hass.services = SimpleNamespace(async_services_for_domain=lambda domain: {})
+        editor = await flow.async_step_action({"button": "button_1", "event": "single_press"})
+        draft = default_for(editor["data_schema"], "actions")
+        await flow.async_step_action_list({"actions": draft, "remove_one": True})
+        await flow.async_step_action_remove({"action_index": "0"})
+        editor = await flow.async_step_action_remove_confirm({"confirm": True})
+        draft = default_for(editor["data_schema"], "actions")
+        assert (await flow.async_step_action_list({"actions": draft}))["step_id"] == "save_inactive"
+        data["buttons"][1]["name"] = "Updated elsewhere"
+        editor = await flow.async_step_save_inactive({"save_inactive": True})
+        assert editor["errors"]["base"] == "action_data_changed"
+        assert default_for(editor["data_schema"], "actions") == draft
+        assert flow.config_entry.options == {}
+        assert (await flow.async_step_action_list({"actions": draft}))["step_id"] == "save_inactive"
+        save(flow, await flow.async_step_save_inactive({"save_inactive": True}))
+        assert flow._data()["buttons"][1]["name"] == "Updated elsewhere"
+        assert flow._data()["buttons"][0]["event_actions"]["single_press"] == [{"service": "missing.run"}]
+
+    asyncio.run(run())
+
+
+def test_direct_action_removal_confirmation_rejects_concurrent_changes(options_flow):
+    async def run():
+        flow = options_flow
+        flow.config_entry.options = {"circuit": deepcopy(flow.config_entry.data)}
+        data = flow.config_entry.options["circuit"]
+        data["buttons"][0]["event_actions"]["single_press"] = [{"service": "light.turn_on"}]
+        await flow.async_step_action({"button": "button_1", "event": "single_press"})
+        assert (await flow.async_step_action_list({"actions": []}))["step_id"] == "action_save_confirm"
+        data["buttons"][0]["event_actions"]["single_press"].append({"service": "switch.toggle"})
+        result = await flow.async_step_action_save_confirm({"confirm": True})
+        assert result["errors"]["base"] == "action_edit_conflict"
+        assert default_for(result["data_schema"], "actions") == []
+        assert len(data["buttons"][0]["event_actions"]["single_press"]) == 2
+
+    asyncio.run(run())
+
+
+def test_removing_unsupported_action_requires_explicit_replacement(options_flow):
+    async def run():
+        flow = options_flow
+        flow.config_entry.data["buttons"][0]["event_actions"]["single_press"] = [
+            {"service": "light.turn_on", "extra": {"must": "remain"}},
+            {"service": "scene.turn_on"},
+        ]
+        editor = await flow.async_step_action({"button": "button_1", "event": "single_press"})
+        draft = default_for(editor["data_schema"], "actions")
+        await flow.async_step_action_list({"actions": draft, "remove_one": True})
+        await flow.async_step_action_remove({"action_index": "0"})
+        editor = await flow.async_step_action_remove_confirm({"confirm": True})
+        draft = default_for(editor["data_schema"], "actions")
+        result = await flow.async_step_action_list({"actions": draft})
+        assert result["errors"]["base"] == "unsupported_existing_actions"
+        assert flow.config_entry.options == {}
+        save(flow, await flow.async_step_action_list({"actions": draft, "replace_unsupported": True}))
+        assert flow._data()["buttons"][0]["event_actions"]["single_press"] == [{"service": "scene.turn_on"}]
 
     asyncio.run(run())
 
@@ -1291,7 +1537,8 @@ def test_dimming_editor_validates_conflicts_and_preserves_other_assignments(opti
         assert flow.config_entry.options["circuit"]["buttons"][0]["dimming"] is None
 
         await flow.async_step_action({"button": "button_1", "event": "hold"})
-        save(flow, await flow.async_step_action_list({"actions": []}))
+        assert (await flow.async_step_action_list({"actions": []}))["step_id"] == "action_save_confirm"
+        save(flow, await flow.async_step_action_save_confirm({"confirm": True}))
         await flow.async_step_dimming({"button": "button_1"})
         save(flow, await flow.async_step_dimming_settings({
             "settings": '{"entity_id":"light.room","direction":"brighten","max_hold_seconds":5}'
