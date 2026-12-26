@@ -23,12 +23,10 @@ release.
   `voluptuous` are imported from the runtime. No vendored library or separate
   third-party notice was identified in the tracked file inventory. This does
   not establish the provenance or license obligations of every code fragment.
-- [ ] Confirm the logo's usage rights and any required notices. The original
-  generated image's embedded C2PA manifest identifies GitHub Copilot as its
-  claim generator and marks its creation as algorithmic media; offline
-  verification did not establish trust in the signing credential. The resized
-  repository icon contains no C2PA manifest. These observations do not
-  establish ownership or licensing.
+- [ ] Confirm the supplied logo's usage rights and any required notices. The
+  image includes a symbol resembling the Home Assistant logo; check it against
+  the [custom-integration branding requirements](https://contributors.home-assistant.io/core/integrations/brands/)
+  before publication. Resizing does not establish ownership or licensing.
 - [ ] Confirm that `custom_components/universal_smart_dimmer/brand/icon.png`
   is a 256x256 PNG and that the public repository has relevant topics and a
   description. A default-catalog brand listing is a separate external step.
