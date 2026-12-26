@@ -24,6 +24,46 @@ from .domain import (
 )
 
 
+def _contains_template(value: Any) -> bool:
+    if isinstance(value, str):
+        return any(marker in value for marker in ("{{", "{%", "{#"))
+    if isinstance(value, dict):
+        return any(_contains_template(key) or _contains_template(item) for key, item in value.items())
+    if isinstance(value, (list, tuple)):
+        return any(_contains_template(item) for item in value)
+    return False
+
+
+def _selector_actions(actions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    result = deepcopy(actions)
+    for action in result:
+        if "action" not in action:
+            action["action"] = action.pop("service")
+    return result
+
+
+def _stored_actions(actions: Any) -> list[dict[str, Any]]:
+    if not isinstance(actions, list):
+        raise ValueError("Actions must be a list")
+    result = []
+    for item in actions:
+        if not isinstance(item, dict) or set(item) - {
+            "action", "service", "target", "data", "enabled", "continue_on_error",
+            "alias", "metadata",
+        }:
+            raise ValueError("Unsupported action fields")
+        if ("action" in item) == ("service" in item):
+            raise ValueError("Exactly one action service is required")
+        action = deepcopy(item)
+        if "action" in action:
+            action["service"] = action.pop("action")
+        if _contains_template(action.get("target", {})) or _contains_template(action.get("data", {})):
+            raise ValueError("Templates are not supported")
+        ActionConfig.from_dict(action)
+        result.append(action)
+    return result
+
+
 class UniversalSmartDimmerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Create a circuit; its event sources and actions are configured in options."""
 
@@ -41,9 +81,13 @@ class UniversalSmartDimmerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         if user_input is not None:
             try:
+                switch_id = user_input.get("switch_id", "").strip()
+                device_id = user_input.get("device_id", "")
+                if bool(switch_id) == bool(device_id):
+                    raise ValueError("Choose a device or enter a switch ID")
                 circuit = create_circuit_config(
                     name=user_input["name"],
-                    switch_id=user_input["switch_id"],
+                    switch_id=device_id or switch_id,
                     button_count=user_input["button_count"],
                 )
             except ValueError:
@@ -55,9 +99,13 @@ class UniversalSmartDimmerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         schema = vol.Schema(
             {
-                vol.Required("name"): str,
-                vol.Required("switch_id"): str,
-                vol.Required("button_count", default=2): vol.In(SUPPORTED_BUTTON_COUNTS),
+                vol.Required("name", default=(user_input or {}).get("name", "")): str,
+                vol.Optional("device_id", **(
+                    {"default": user_input["device_id"]}
+                    if user_input and user_input.get("device_id") else {}
+                )): selector.DeviceSelector(),
+                vol.Optional("switch_id", default=(user_input or {}).get("switch_id", "")): str,
+                vol.Required("button_count", default=(user_input or {}).get("button_count", 2)): vol.In(SUPPORTED_BUTTON_COUNTS),
             }
         )
         return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
@@ -91,7 +139,10 @@ class UniversalSmartDimmerOptionsFlow(config_entries.OptionsFlowWithReload):
         params = data.get("execution_parameters", {})
         errors: dict[str, str] = {}
         if user_input is not None:
-            names = [name.strip() for name in user_input["event_types"].split(",")]
+            raw_names = user_input.get("event_types")
+            names = [name.strip() for name in raw_names] if (
+                isinstance(raw_names, list) and all(isinstance(name, str) for name in raw_names)
+            ) else []
             if (
                 not names
                 or any(not re.fullmatch(r"[a-zA-Z0-9_]+", name) for name in names)
@@ -111,11 +162,11 @@ class UniversalSmartDimmerOptionsFlow(config_entries.OptionsFlowWithReload):
                 vol.Required(
                     "event_source",
                     default=(user_input or {}).get("event_source", params.get("event_source", "generic")),
-                ): vol.In(["generic", "matter"]),
+                ): selector.SelectSelector({"options": ["generic", "matter"], "translation_key": "event_source"}),
                 vol.Required(
                     "event_types",
-                    default=(user_input or {}).get("event_types", ", ".join(params.get("event_types", []))),
-                ): str,
+                    default=(user_input or {}).get("event_types", params.get("event_types", [])),
+                ): selector.TextSelector({"multiple": True}),
             }
         )
         return self.async_show_form(step_id="source", data_schema=schema, errors=errors)
@@ -127,7 +178,9 @@ class UniversalSmartDimmerOptionsFlow(config_entries.OptionsFlowWithReload):
             return await self.async_step_button_source()
         return self.async_show_form(
             step_id="button",
-            data_schema=vol.Schema({vol.Required("button"): vol.In(choices)}),
+            data_schema=vol.Schema({vol.Required("button"): selector.SelectSelector({
+                "options": [{"value": key, "label": name} for key, name in choices.items()]
+            })}),
             errors={"base": "invalid_input"} if user_input is not None else {},
         )
 
@@ -161,8 +214,12 @@ class UniversalSmartDimmerOptionsFlow(config_entries.OptionsFlowWithReload):
             errors["base"] = "invalid_input"
         schema = vol.Schema(
             {
-                vol.Required("button"): vol.In(choices),
-                vol.Required("event"): vol.In([event.value for event in EventType]),
+                vol.Required("button"): selector.SelectSelector({
+                    "options": [{"value": key, "label": name} for key, name in choices.items()]
+                }),
+                vol.Required("event"): selector.SelectSelector({
+                    "options": [event.value for event in EventType], "translation_key": "event_type"
+                }),
             }
         )
         return self.async_show_form(step_id="action", data_schema=schema, errors=errors)
@@ -171,32 +228,38 @@ class UniversalSmartDimmerOptionsFlow(config_entries.OptionsFlowWithReload):
         data = self._data()
         button = next(item for item in data["buttons"] if item["button_id"] == self._button_id)
         mappings = button.setdefault("event_actions", {})
-        current = json.dumps(mappings.get(self._event_type, []), indent=2, ensure_ascii=False)
+        current = _selector_actions(mappings.get(self._event_type, []))
         errors: dict[str, str] = {}
+        try:
+            _stored_actions(current)
+            unsupported_existing = False
+        except (ValueError, TypeError):
+            unsupported_existing = True
+            errors["base"] = "unsupported_existing_actions"
+
         if user_input is not None:
-            try:
-                actions = json.loads(user_input["actions"])
-                if not isinstance(actions, list):
-                    raise ValueError("Actions must be a list")
-                for action in actions:
-                    if not isinstance(action, dict) or set(action) - {
-                        "service", "target", "data", "enabled", "continue_on_error"
-                    }:
-                        raise ValueError("Unsupported action fields")
-                    ActionConfig.from_dict(action)
-            except (ValueError, TypeError, ConfigValidationError):
-                errors["base"] = "invalid_actions"
+            if unsupported_existing and user_input.get("replace_unsupported") is not True:
                 current = user_input["actions"]
             else:
-                mappings[self._event_type] = actions
                 try:
-                    return self._save(data)
-                except ConfigValidationError:
-                    errors["base"] = "dimming_conflict"
+                    actions = _stored_actions(user_input["actions"])
+                except (ValueError, TypeError):
+                    errors["base"] = "invalid_actions"
                     current = user_input["actions"]
-        schema = vol.Schema(
-            {vol.Required("actions", default=current): selector.TextSelector({"multiline": True})}
-        )
+                else:
+                    mappings[self._event_type] = actions
+                    try:
+                        return self._save(data)
+                    except ConfigValidationError:
+                        errors["base"] = "dimming_conflict"
+                        current = user_input["actions"]
+        fields: dict[Any, Any] = {vol.Required("actions", default=current): selector.ActionSelector()}
+        if unsupported_existing:
+            fields[vol.Optional(
+                "replace_unsupported",
+                default=(user_input or {}).get("replace_unsupported", False),
+            )] = bool
+        schema = vol.Schema(fields)
         return self.async_show_form(step_id="action_list", data_schema=schema, errors=errors)
 
     async def async_step_dimming(self, user_input: dict[str, Any] | None = None) -> FlowResult:

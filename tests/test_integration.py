@@ -47,6 +47,12 @@ def test_options_translations_are_at_the_home_assistant_root(relative_path):
     }
     assert {"button_source", "action_list", "dimming_settings"} <= set(options["step"])
     assert {"invalid_input", "invalid_actions", "invalid_dimming", "invalid_profiles"} <= set(options["error"])
+    assert "unsupported_existing_actions" in options["error"]
+    assert "replace_unsupported" in options["step"]["action_list"]["data"]
+    assert set(translations["selector"]["event_source"]["options"]) == {"generic", "matter"}
+    assert set(translations["selector"]["event_type"]["options"]) == {
+        "single_press", "double_press", "triple_press", "before_hold", "hold", "after_hold"
+    }
 
 
 def test_ha_event_adapter_rejects_foreign_devices_and_maps_configured_buttons():

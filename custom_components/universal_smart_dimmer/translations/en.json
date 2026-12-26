@@ -3,10 +3,11 @@
     "step": {
       "user": {
         "title": "Universal Smart Dimmer",
-        "description": "Create a dynamic switch circuit.",
+        "description": "Choose a Home Assistant device or enter the switch ID from its events. Select exactly one.",
         "data": {
           "name": "Name",
-          "switch_id": "Switch",
+          "device_id": "Home Assistant device",
+          "switch_id": "Manual switch ID",
           "button_count": "Number of buttons"
         }
       }
@@ -30,7 +31,7 @@
       },
       "source": {
         "title": "Event source",
-        "description": "Enter Home Assistant event bus types, separated by commas.",
+        "description": "Add the Home Assistant event bus types emitted by the switch, one at a time.",
         "data": { "event_source": "Event format", "event_types": "Event types" }
       },
       "button": {
@@ -44,12 +45,16 @@
       },
       "action": {
         "title": "Choose a button event",
+        "description": "Only Home Assistant service actions can be saved. Device actions and automation building blocks are not supported.",
         "data": { "button": "Button", "event": "Event" }
       },
       "action_list": {
         "title": "Ordered actions",
-        "description": "Enter a JSON array of actions with service, optional target, data, enabled, and continue_on_error. Use [] to clear.",
-        "data": { "actions": "Actions (JSON)" }
+        "description": "Choose service actions such as light.turn_on. The editor also offers device actions and automation blocks, but these, templates, and response variables cannot be saved. Add, reorder, disable, or remove actions. Remove all to clear the assignment.",
+        "data": {
+          "actions": "Actions",
+          "replace_unsupported": "Replace the existing assignment, including any unsupported fields"
+        }
       },
       "dimming": {
         "title": "Choose a button for dimming",
@@ -70,10 +75,24 @@
       "invalid_input": "The input is invalid.",
       "invalid_event_types": "Enter unique event types using letters, numbers, and underscores.",
       "duplicate_source": "This source ID is already assigned to another button.",
-      "invalid_actions": "Enter a valid JSON action array with supported fields.",
+      "invalid_actions": "Nothing was saved. Remove unsupported actions, fields, templates, or response variables, and use only service actions.",
+      "unsupported_existing_actions": "The existing assignment contains unsupported fields or templates. Review the actions and explicitly confirm replacement to avoid losing them unintentionally.",
       "invalid_dimming": "Dimming settings are invalid or conflict with an enabled hold action.",
       "dimming_conflict": "Remove dimming before assigning an enabled hold action.",
       "invalid_profiles": "Profiles are invalid or an assigned profile was removed."
+    }
+  },
+  "selector": {
+    "event_source": { "options": { "generic": "Generic", "matter": "Matter (experimental)" } },
+    "event_type": {
+      "options": {
+        "single_press": "Single press",
+        "double_press": "Double press",
+        "triple_press": "Triple press",
+        "before_hold": "Before hold",
+        "hold": "Hold",
+        "after_hold": "After hold"
+      }
     }
   }
 }

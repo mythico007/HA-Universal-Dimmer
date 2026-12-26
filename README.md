@@ -44,29 +44,24 @@ Running action tasks are cancelled when their configuration entry is unloaded.
 
 ### Configure events and actions
 
-After adding the integration, open its **Configure** button under
+During setup, select a Home Assistant device if its device ID appears in the
+switch's events, or enter the matching switch ID manually (not both). Then open
+the integration's **Configure** button under
 **Settings > Devices & services**:
 
-1. Select **Event source** and enter one or more comma-separated Home Assistant
-   event bus types, for example `my_switch_event`. Select `generic` for the six
+1. Select **Event source** and add one or more Home Assistant event bus types,
+   for example `my_switch_event`. Select `generic` for the six
    normalized event names listed above. The `matter` aliases are experimental.
 2. Select **Button source**, choose a logical button, and enter its source ID.
    Repeat for each button. The ID must match the event payload's `button_id`,
    `subtype`, or `endpoint_id`; the payload's `device_id` (or `switch_id` when
    no `device_id` is present) must match the switch ID entered during setup.
    Use Home Assistant's developer event tools to inspect the actual payload.
-3. Select **Button event actions**, choose a button and event, then enter an
-   ordered JSON array. For example:
-
-   ```json
-   [
-     {"service": "light.turn_on", "target": {"entity_id": "light.living_room"}},
-     {"service": "scene.turn_on", "target": {"entity_id": "scene.evening"}}
-   ]
-   ```
-
-   Each item may also specify `data`, `enabled`, and `continue_on_error`.
-   Save `[]` to clear that event's actions. Other button assignments are retained.
+3. Select **Button event actions**, choose a button and event, then use the
+   action editor to add and reorder service actions, for example `light.turn_on`
+   and `scene.turn_on`, with their targets and data. Actions may be disabled or
+   configured to continue on error. Remove all actions to clear the assignment.
+   Existing service actions and other button assignments are retained.
    The integration reloads after changes.
 4. For continuous dimming, select **Hold dimming**, choose a button, and enter
    an assignment such as:
@@ -90,9 +85,15 @@ After adding the integration, open its **Configure** button under
    `hold` actions. Release (`after_hold`) stops the associated dimming
    automatically.
 
-The form checks the JSON structure, action service format, and duplicate source
-IDs. Home Assistant validates service-specific parameters when an action runs;
-service availability and target existence are not checked when saving.
+The action editor accepts service calls only, not device actions, automation
+building blocks, response variables, or templates. Unsupported fields are
+rejected rather than discarded, even though Home Assistant's action editor
+offers those action types. Existing assignments with unsupported fields or
+templates require explicit replacement confirmation; review the editor contents
+before confirming. Dimming and profile settings still use JSON.
+The form checks the action service format and duplicate source IDs. Home
+Assistant validates service-specific parameters when an action runs; service
+availability and target existence are not checked when saving.
 
 The light must already be on, report a valid brightness, and advertise a
 dimmable color mode. Only one hold at a time may control a light across
@@ -139,5 +140,5 @@ within the configured brightness range. Unsupported or incomplete light state
 is logged and no dimming command is sent. Device capabilities are checked when
 the hold starts, not when the profile is saved.
 
-Automatic device discovery, graphical action selection, public dimmer actions,
+Automatic event discovery, full Home Assistant script actions, public dimmer actions,
 multi-light profiles, and hardware compatibility validation are not implemented.

@@ -118,6 +118,8 @@ class ActionConfig:
     data: Mapping[str, object] = field(default_factory=dict)
     enabled: bool = True
     continue_on_error: bool = False
+    alias: str | None = None
+    metadata: Mapping[str, object] | None = None
 
     def __post_init__(self) -> None:
         if not re.fullmatch(r"[a-z0-9_]+\.[a-z0-9_]+", self.service):
@@ -134,28 +136,45 @@ class ActionConfig:
         data = value.get("data", {})
         enabled = value.get("enabled", True)
         continue_on_error = value.get("continue_on_error", False)
+        alias = value.get("alias")
+        metadata = value.get("metadata")
         if not isinstance(target, Mapping) or not isinstance(data, Mapping):
             raise ConfigValidationError("Action target and data must be objects")
         if not isinstance(enabled, bool):
             raise ConfigValidationError("Action enabled must be boolean")
         if not isinstance(continue_on_error, bool):
             raise ConfigValidationError("Action continue_on_error must be boolean")
+        if ("alias" in value and alias is None) or (
+            alias is not None and not isinstance(alias, str)
+        ):
+            raise ConfigValidationError("Action alias must be a string")
+        if ("metadata" in value and metadata is None) or (
+            metadata is not None and not isinstance(metadata, Mapping)
+        ):
+            raise ConfigValidationError("Action metadata must be an object")
         return cls(
             service=service,
             target=dict(target),
             data=dict(data),
             enabled=enabled,
             continue_on_error=continue_on_error,
+            alias=alias,
+            metadata=dict(metadata) if metadata is not None else None,
         )
 
     def to_dict(self) -> dict[str, object]:
-        return {
+        result: dict[str, object] = {
             "service": self.service,
             "target": dict(self.target),
             "data": dict(self.data),
             "enabled": self.enabled,
             "continue_on_error": self.continue_on_error,
         }
+        if self.alias is not None:
+            result["alias"] = self.alias
+        if self.metadata is not None:
+            result["metadata"] = dict(self.metadata)
+        return result
 
 
 @dataclass(frozen=True)

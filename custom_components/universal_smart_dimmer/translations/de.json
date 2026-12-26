@@ -3,10 +3,11 @@
     "step": {
       "user": {
         "title": "Universal Smart Dimmer",
-        "description": "Eine dynamische Schaltung anlegen.",
+        "description": "Ein Home-Assistant-Gerät auswählen oder die Schalter-ID aus dessen Ereignissen eingeben. Genau eine Angabe ist erforderlich.",
         "data": {
           "name": "Name",
-          "switch_id": "Schalter",
+          "device_id": "Home-Assistant-Gerät",
+          "switch_id": "Manuelle Schalter-ID",
           "button_count": "Anzahl der Tasten"
         }
       }
@@ -30,7 +31,7 @@
       },
       "source": {
         "title": "Ereignisquelle",
-        "description": "Home-Assistant-Ereignistypen durch Kommas getrennt eingeben.",
+        "description": "Die vom Schalter gesendeten Home-Assistant-Ereignistypen einzeln hinzufügen.",
         "data": { "event_source": "Ereignisformat", "event_types": "Ereignistypen" }
       },
       "button": {
@@ -44,12 +45,16 @@
       },
       "action": {
         "title": "Tastenereignis auswählen",
+        "description": "Es können nur Home-Assistant-Dienstaktionen gespeichert werden. Geräteaktionen und Automatisierungsbausteine werden nicht unterstützt.",
         "data": { "button": "Taste", "event": "Ereignis" }
       },
       "action_list": {
         "title": "Aktionsreihenfolge",
-        "description": "Ein JSON-Array mit service und optional target, data, enabled und continue_on_error eingeben. [] entfernt die Zuordnung.",
-        "data": { "actions": "Aktionen (JSON)" }
+        "description": "Dienstaktionen wie light.turn_on auswählen. Der Editor bietet auch Geräteaktionen und Automatisierungsbausteine an; diese sowie Templates und Antwortvariablen können nicht gespeichert werden. Aktionen hinzufügen, sortieren, deaktivieren oder entfernen. Alle Aktionen entfernen, um die Zuordnung zu löschen.",
+        "data": {
+          "actions": "Aktionen",
+          "replace_unsupported": "Bestehende Zuordnung einschließlich nicht unterstützter Felder ersetzen"
+        }
       },
       "dimming": {
         "title": "Taste zum Dimmen auswählen",
@@ -70,10 +75,24 @@
       "invalid_input": "Die Eingabe ist ungültig.",
       "invalid_event_types": "Eindeutige Ereignistypen mit Buchstaben, Ziffern und Unterstrichen eingeben.",
       "duplicate_source": "Diese Quellen-ID ist bereits einer anderen Taste zugeordnet.",
-      "invalid_actions": "Ein gültiges JSON-Aktionsarray mit unterstützten Feldern eingeben.",
+      "invalid_actions": "Es wurde nichts gespeichert. Nicht unterstützte Aktionen, Felder, Templates oder Antwortvariablen entfernen und nur Dienstaktionen verwenden.",
+      "unsupported_existing_actions": "Die bestehende Zuordnung enthält nicht unterstützte Felder oder Templates. Aktionen prüfen und das Ersetzen ausdrücklich bestätigen, um unbeabsichtigten Datenverlust zu vermeiden.",
       "invalid_dimming": "Dimmparameter sind ungültig oder stehen im Konflikt mit einer aktiven Hold-Aktion.",
       "dimming_conflict": "Die Dimmzuordnung entfernen, bevor eine aktive Hold-Aktion belegt wird.",
       "invalid_profiles": "Die Profile sind ungültig oder ein zugeordnetes Profil wurde entfernt."
+    }
+  },
+  "selector": {
+    "event_source": { "options": { "generic": "Generisch", "matter": "Matter (experimentell)" } },
+    "event_type": {
+      "options": {
+        "single_press": "Einfach drücken",
+        "double_press": "Doppelt drücken",
+        "triple_press": "Dreifach drücken",
+        "before_hold": "Vor dem Halten",
+        "hold": "Halten",
+        "after_hold": "Nach dem Halten"
+      }
     }
   }
 }
