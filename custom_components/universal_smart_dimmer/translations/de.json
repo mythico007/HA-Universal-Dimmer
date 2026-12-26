@@ -2,9 +2,10 @@
   "config": {
     "step": {
       "source": {"title": "Ereignisquelle", "description": "Für Ereignisentitäten wird state_changed automatisch gewählt. Für Busereignisse die vom Schalter gesendeten Ereignistypen hinzufügen.", "data": {"event_source": "Ereignisformat", "event_types": "Ereignistypen"}},
-      "button": {"title": "Taste auswählen", "data": {"button": "Taste"}},
-      "button_source": {"title": "Tastenquellen-ID", "description": "Eine entdeckte Ereignisentität auswählen oder ihre ID eingeben, nicht beides. Für Busereignisse button_id, subtype oder endpoint_id eingeben. Leer lassen, um die Zuordnung zu entfernen.", "data": {"source_id": "Quellen-ID", "discovered_entity": "Entdeckte Ereignisentität"}},
-      "event_entity_mapping": {"title": "Ereignistypen zuordnen", "description": "Für jedes Quellereignis unten ein normalisiertes Ereignis auswählen. Unbekannte Namen sind zunächst auf Ignorieren gesetzt; nur für dieses Gerät überprüfte Bedeutungen zuordnen. (!) markiert einen nicht mehr angebotenen Namen. Ignorieren entfernt die Zuordnung.\n\n{summary}"},
+      "button": {"title": "Taste auswählen", "description": "Aktuelle Tastenquellen (- bedeutet nicht zugeordnet):\n\n{summary}", "data": {"button": "Taste"}},
+      "button_source": {"title": "Tastenquellen-ID", "description": "Aktuelle Tastenquellen (- bedeutet nicht zugeordnet):\n\n{summary}\n\nEine entdeckte Ereignisentität auswählen oder ihre ID eingeben, nicht beides. Für Busereignisse button_id, subtype oder endpoint_id eingeben. Leer lassen, um die Zuordnung zu entfernen.", "data": {"source_id": "Quellen-ID", "discovered_entity": "Entdeckte Ereignisentität"}},
+      "event_entity_mapping": {"title": "Ereignistypen zuordnen", "description": "Für jedes Quellereignis unten ein normalisiertes Ereignis auswählen. Unbekannte Namen sind zunächst auf Ignorieren gesetzt; nur für dieses Gerät überprüfte Bedeutungen zuordnen. (!) markiert einen nicht mehr angebotenen Namen. Ignorieren entfernt die Zuordnung.\n\n{summary}", "data": {"suggest_other_buttons": "Quellen für weitere Tasten anhand dieser Zuordnung vorschlagen"}},
+      "source_suggestions": {"title": "Tastenquellen-Vorschläge prüfen", "description": "Vor der Übernahme jede physische Taste und Ereignisbedeutung prüfen. Nummerierte Entitäts-IDs beweisen nicht die Reihenfolge der physischen Tasten. Vorgeschlagen werden nur unbelegte Tasten mit identischen angebotenen Ereignissen; '-' bedeutet, dass keine gefunden wurden. Bestehende Quellen und Zuordnungen werden nicht überschrieben.\n\nQuellen:\n{summary}\n\nZu kopierende Ereigniszuordnung:\n{mapping}", "data": {"apply_suggestions": "Vorgeschlagene Quellen und Ereigniszuordnung übernehmen"}},
       "action": {"title": "Tastenereignis auswählen", "description": "Es können nur Home-Assistant-Dienstaktionen gespeichert werden. Geräteaktionen und Automatisierungsbausteine werden nicht unterstützt.", "data": {"button": "Taste", "event": "Ereignis"}},
       "action_list": {"title": "Aktionsreihenfolge", "description": "Dienstaktionen wie light.turn_on auswählen. Der Editor bietet auch Geräteaktionen und Automatisierungsbausteine an; diese sowie Templates und Antwortvariablen können nicht gespeichert werden. Der Test führt aktive Aktionen tatsächlich aus, ohne sie zu speichern. Alle Aktionen entfernen, um die Zuordnung zu löschen.", "data": {"actions": "Aktionen", "test_only": "Test ohne Speichern ausführen", "replace_unsupported": "Bestehende Zuordnung einschließlich nicht unterstützter Felder ersetzen"}},
       "action_test_success": {"title": "Aktionstest erfolgreich", "description": "Alle aktiven Aktionen wurden ausgeführt. Änderungen wurden nicht gespeichert; weiter führt zurück zum Editor."},
@@ -20,7 +21,7 @@
       "profile_delete": {"title": "Profil löschen", "description": "Ein verwendetes Profil kann nicht gelöscht werden.", "data": {"profile_id": "Profil"}},
       "setup_buttons": {
         "title": "Tastenquellen",
-        "description": "Die in den Schalterereignissen beobachteten IDs zuordnen. Für jede gewünschte Taste wiederholen.",
+        "description": "Die in den Schalterereignissen beobachteten IDs zuordnen. Für jede gewünschte Taste wiederholen. Aktuelle Tastenquellen (- bedeutet nicht zugeordnet):\n\n{summary}",
         "menu_options": { "button": "Tastenquelle zuordnen", "setup_actions": "Weiter zu Aktionen" }
       },
       "setup_actions": {
@@ -73,6 +74,9 @@
       "unknown_event_entity": "Eine unterstützte Ereignisentität des gewählten Geräts auswählen.",
       "invalid_event_mapping": "Die Ereigniszuordnung ist ungültig. Es wurde nichts gespeichert.",
       "event_types_changed": "Die angebotenen Ereignisse haben sich geändert. Die aktualisierte Zuordnung prüfen; es wurde nichts gespeichert.",
+      "source_suggestions_changed": "Die verfügbaren Quellen haben sich geändert. Aktualisierte Vorschläge prüfen; es wurde nichts gespeichert.",
+      "source_suggestions_conflict": "Die Konfiguration wurde während der Prüfung geändert. Zum erneuten Auswählen einer Taste bestätigen; diese Bearbeitung wurde nicht gespeichert.",
+      "source_suggestions_template_changed": "Die Vorlagenquelle oder ihre angebotenen Ereignisse haben sich geändert. Zum erneuten Auswählen einer Taste bestätigen; diese Bearbeitung wurde nicht gespeichert.",
       "invalid_actions": "Es wurde nichts gespeichert. Nicht unterstützte Aktionen, Felder, Templates oder Antwortvariablen entfernen und nur Dienstaktionen verwenden.",
       "action_test_empty": "Für einen Test mindestens eine aktive Aktion hinzufügen.",
       "action_test_failed": "Mindestens eine Aktion ist fehlgeschlagen. Es wurde nichts gespeichert; Details stehen im Home-Assistant-Protokoll.",
@@ -113,14 +117,16 @@
       },
       "button": {
         "title": "Taste auswählen",
+        "description": "Aktuelle Tastenquellen (- bedeutet nicht zugeordnet):\n\n{summary}",
         "data": { "button": "Taste" }
       },
       "button_source": {
         "title": "Tastenquellen-ID",
-        "description": "Eine entdeckte Ereignisentität auswählen oder ihre ID eingeben, nicht beides. Für Busereignisse button_id, subtype oder endpoint_id eingeben. Leer lassen, um die Zuordnung zu entfernen.",
+        "description": "Aktuelle Tastenquellen (- bedeutet nicht zugeordnet):\n\n{summary}\n\nEine entdeckte Ereignisentität auswählen oder ihre ID eingeben, nicht beides. Für Busereignisse button_id, subtype oder endpoint_id eingeben. Leer lassen, um die Zuordnung zu entfernen.",
         "data": { "source_id": "Quellen-ID", "discovered_entity": "Entdeckte Ereignisentität" }
       },
-      "event_entity_mapping": {"title": "Ereignistypen zuordnen", "description": "Für jedes Quellereignis unten ein normalisiertes Ereignis auswählen. Unbekannte Namen sind zunächst auf Ignorieren gesetzt; nur für dieses Gerät überprüfte Bedeutungen zuordnen. (!) markiert einen nicht mehr angebotenen Namen. Ignorieren entfernt die Zuordnung.\n\n{summary}"},
+      "event_entity_mapping": {"title": "Ereignistypen zuordnen", "description": "Für jedes Quellereignis unten ein normalisiertes Ereignis auswählen. Unbekannte Namen sind zunächst auf Ignorieren gesetzt; nur für dieses Gerät überprüfte Bedeutungen zuordnen. (!) markiert einen nicht mehr angebotenen Namen. Ignorieren entfernt die Zuordnung.\n\n{summary}", "data": {"suggest_other_buttons": "Quellen für weitere Tasten anhand dieser Zuordnung vorschlagen"}},
+      "source_suggestions": {"title": "Tastenquellen-Vorschläge prüfen", "description": "Vor der Übernahme jede physische Taste und Ereignisbedeutung prüfen. Nummerierte Entitäts-IDs beweisen nicht die Reihenfolge der physischen Tasten. Vorgeschlagen werden nur unbelegte Tasten mit identischen angebotenen Ereignissen; '-' bedeutet, dass keine gefunden wurden. Bestehende Quellen und Zuordnungen werden nicht überschrieben.\n\nQuellen:\n{summary}\n\nZu kopierende Ereigniszuordnung:\n{mapping}", "data": {"apply_suggestions": "Vorgeschlagene Quellen und Ereigniszuordnung übernehmen"}},
       "action": {
         "title": "Tastenereignis auswählen",
         "description": "Es können nur Home-Assistant-Dienstaktionen gespeichert werden. Geräteaktionen und Automatisierungsbausteine werden nicht unterstützt.",
@@ -238,6 +244,9 @@
       "unknown_event_entity": "Eine unterstützte Ereignisentität des gewählten Geräts auswählen.",
       "invalid_event_mapping": "Die Ereigniszuordnung ist ungültig. Es wurde nichts gespeichert.",
       "event_types_changed": "Die angebotenen Ereignisse haben sich geändert. Die aktualisierte Zuordnung prüfen; es wurde nichts gespeichert.",
+      "source_suggestions_changed": "Die verfügbaren Quellen haben sich geändert. Aktualisierte Vorschläge prüfen; es wurde nichts gespeichert.",
+      "source_suggestions_conflict": "Die Konfiguration wurde während der Prüfung geändert. Zum erneuten Auswählen einer Taste bestätigen; diese Bearbeitung wurde nicht gespeichert.",
+      "source_suggestions_template_changed": "Die Vorlagenquelle oder ihre angebotenen Ereignisse haben sich geändert. Zum erneuten Auswählen einer Taste bestätigen; diese Bearbeitung wurde nicht gespeichert.",
       "invalid_actions": "Es wurde nichts gespeichert. Nicht unterstützte Aktionen, Felder, Templates oder Antwortvariablen entfernen und nur Dienstaktionen verwenden.",
       "action_test_empty": "Für einen Test mindestens eine aktive Aktion hinzufügen.",
       "action_test_failed": "Mindestens eine Aktion ist fehlgeschlagen. Es wurde nichts gespeichert; Details stehen im Home-Assistant-Protokoll.",

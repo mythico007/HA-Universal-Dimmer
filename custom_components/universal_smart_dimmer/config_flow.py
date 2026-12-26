@@ -37,6 +37,52 @@ def _markdown_text(value: str) -> str:
     return re.sub(r"([\\`*_{}\[\]()#+.!|<>-])", r"\\\1", value)
 
 
+def _button_source_summary(data: dict[str, Any]) -> str:
+    return "\n".join(
+        f"- {_markdown_text(button['name'])}: {_markdown_text(button.get('source_id') or '-')}"
+        for button in data["buttons"]
+    )
+
+
+def _source_suggestions(
+    data: dict[str, Any], template_button: str, template_source: str,
+    choices: dict[str, list[str]],
+) -> list[tuple[str, str]]:
+    """Propose only unassigned, uniquely numbered sources with matching events."""
+    source_match = re.fullmatch(r"(.*_)([0-9]+)", template_source)
+    button_match = re.fullmatch(r"button_([1-9][0-9]*)", template_button)
+    if not source_match or not button_match or int(source_match[2]) != int(button_match[1]):
+        return []
+    prefix = source_match[1]
+    template_events = choices.get(template_source)
+    mappings = data.get("execution_parameters", {}).get("event_entity_mappings", {})
+    if not template_events or not isinstance(mappings, dict):
+        return []
+    if any(event not in template_events for event in mappings.get(template_source, {})):
+        return []
+    used = {button.get("source_id") for button in data["buttons"]}
+    numbered: dict[int, list[str]] = {}
+    for source in choices:
+        match = re.fullmatch(re.escape(prefix) + r"([0-9]+)", source)
+        if match:
+            numbered.setdefault(int(match[1]), []).append(source)
+    if len(numbered.get(int(button_match[1]), [])) != 1:
+        return []
+    result = []
+    for button in data["buttons"]:
+        match = re.fullmatch(r"button_([1-9][0-9]*)", button["button_id"])
+        if button.get("source_id") or not match:
+            continue
+        candidates = numbered.get(int(match[1]), [])
+        if len(candidates) != 1:
+            continue
+        source = candidates[0]
+        if source in used or source in mappings or set(choices[source]) != set(template_events):
+            continue
+        result.append((button["button_id"], source))
+    return result
+
+
 def _dimming_settings(values: dict[str, Any], direction: str, color_mode: str) -> dict[str, Any]:
     settings = {
         "entity_id": values["entity_id"],
@@ -164,6 +210,7 @@ class _CircuitEditor:
             data_schema=vol.Schema({vol.Required("button"): selector.SelectSelector({
                 "options": [{"value": key, "label": name} for key, name in choices.items()]
             })}),
+            description_placeholders={"summary": _button_source_summary(self._data())},
             errors={"base": "invalid_input"} if user_input is not None else {},
         )
 
@@ -190,6 +237,7 @@ class _CircuitEditor:
                 button["source_id"] = source_id or None
                 if is_entity:
                     if source_id:
+                        self._entity_mapping_base = self._data()
                         self._entity_mapping_data = data
                         self._entity_mapping_source = source_id
                         self._entity_mapping_form_events = None
@@ -205,7 +253,11 @@ class _CircuitEditor:
                             for entity_id, events in sorted(choices.items())]
             })
         schema = vol.Schema(fields)
-        return self.async_show_form(step_id="button_source", data_schema=schema, errors=errors)
+        return self.async_show_form(
+            step_id="button_source", data_schema=schema,
+            description_placeholders={"summary": _button_source_summary(self._data())},
+            errors=errors,
+        )
 
     async def async_step_event_entity_mapping(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         """Map advertised raw event names explicitly for one entity."""
@@ -235,7 +287,11 @@ class _CircuitEditor:
         keys = [f"event_{index + 1}" for index in range(len(names))]
         options = ["ignore", *[event.value for event in EventType]]
         if user_input is not None and not errors:
-            if set(user_input) != set(keys) or any(user_input[key] not in options for key in keys):
+            if (
+                set(user_input) - {"suggest_other_buttons"} != set(keys)
+                or any(user_input[key] not in options for key in keys)
+                or not isinstance(user_input.get("suggest_other_buttons", False), bool)
+            ):
                 errors["base"] = "invalid_event_mapping"
             else:
                 mapping = {name: user_input[key] for key, name in zip(keys, names)
@@ -249,12 +305,20 @@ class _CircuitEditor:
                 button["available_events"] = [
                     event.value for event in EventType if event.value in mapping.values()
                 ]
+                if user_input.get("suggest_other_buttons", False):
+                    self._source_suggestion_data = data
+                    self._source_suggestion_template = source_id
+                    self._source_suggestion_events = set(advertised)
+                    self._source_suggestion_revision = None
+                    self._source_suggestion_invalid = False
+                    return await self.async_step_source_suggestions()
                 return self._save(data)
         fields = {
             vol.Required(key, default=(user_input or {}).get(key, current.get(name, "ignore"))):
                 selector.SelectSelector({"options": options, "translation_key": "event_mapping"})
             for key, name in zip(keys, names)
         }
+        fields[vol.Optional("suggest_other_buttons", default=False)] = bool
         summary = "\n".join(
             f"- {key}: {_markdown_text(name)}{' (!)' if name not in advertised else ''}"
             for key, name in zip(keys, names)
@@ -262,6 +326,63 @@ class _CircuitEditor:
         return self.async_show_form(
             step_id="event_entity_mapping", data_schema=vol.Schema(fields),
             description_placeholders={"summary": summary}, errors=errors,
+        )
+
+    async def async_step_source_suggestions(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        """Review and explicitly confirm unassigned source suggestions."""
+        data = self._source_suggestion_data
+        choices = discover_event_entities(self.hass, data["switch_id"])
+        template = self._source_suggestion_template
+        problem = None
+        if self._data() != self._entity_mapping_base:
+            problem = "source_suggestions_conflict"
+        elif set(choices.get(template, [])) != self._source_suggestion_events:
+            problem = "source_suggestions_template_changed"
+        if self._source_suggestion_invalid:
+            return await self.async_step_button()
+        if problem:
+            self._source_suggestion_invalid = True
+            return self.async_show_form(
+                step_id="source_suggestions", data_schema=vol.Schema({}),
+                description_placeholders={"summary": "-", "mapping": "-"},
+                errors={"base": problem},
+            )
+        suggestions = _source_suggestions(data, self._button_id, template, choices)
+        errors: dict[str, str] = {}
+        if user_input is not None and suggestions != self._source_suggestion_revision:
+            errors["base"] = "source_suggestions_changed"
+            user_input = None
+        if user_input is not None:
+            if not isinstance(user_input.get("apply_suggestions"), bool):
+                errors["base"] = "invalid_input"
+            else:
+                if user_input["apply_suggestions"]:
+                    mappings = data["execution_parameters"]["event_entity_mappings"]
+                    mapping = mappings[template]
+                    for button_id, source in suggestions:
+                        button = next(item for item in data["buttons"] if item["button_id"] == button_id)
+                        button["source_id"] = source
+                        button["available_events"] = [
+                            event.value for event in EventType if event.value in mapping.values()
+                        ]
+                        mappings[source] = dict(mapping)
+                return self._save(data)
+        self._source_suggestion_revision = suggestions
+        names = {button["button_id"]: button["name"] for button in data["buttons"]}
+        summary = "\n".join(
+            f"- {_markdown_text(names[button])}: {_markdown_text(source)}"
+            for button, source in suggestions
+        ) or "-"
+        mapping = data["execution_parameters"]["event_entity_mappings"][template]
+        mapping_summary = "\n".join(
+            f"- {_markdown_text(event)}: {_markdown_text(mapping.get(event, 'ignore'))}"
+            for event in choices[template]
+        ) or "-"
+        return self.async_show_form(
+            step_id="source_suggestions",
+            data_schema=vol.Schema({vol.Required("apply_suggestions", default=False): bool}),
+            description_placeholders={"summary": summary, "mapping": mapping_summary},
+            errors=errors,
         )
 
     async def async_step_action(self, user_input: dict[str, Any] | None = None) -> FlowResult:
@@ -750,7 +871,10 @@ class UniversalSmartDimmerConfigFlow(_CircuitEditor, config_entries.ConfigFlow, 
             ),
         }
         step_id, options = menus[self._setup_stage]
-        return self.async_show_menu(step_id=step_id, menu_options=options)
+        kwargs: dict[str, Any] = {}
+        if step_id == "setup_buttons":
+            kwargs["description_placeholders"] = {"summary": _button_source_summary(self._data())}
+        return self.async_show_menu(step_id=step_id, menu_options=options, **kwargs)
 
     def _summary(self) -> str:
         data = self._data()

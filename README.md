@@ -115,6 +115,18 @@ the example below; devices can behave differently.
    advertising a previously mapped event, it is marked `(!)` and retained
    until explicitly removed. Otherwise, choose a logical button and enter its bus
    source ID.
+   The button selection and source forms show the current assignments. For
+   event entities, after mapping one button you can opt to suggest sources for
+   the other buttons using that mapping. Review the proposed sources **and**
+   copied event meanings, then explicitly confirm them; leaving confirmation
+   off saves only the current button. Suggestions require numbered entity IDs
+   with the same prefix and corresponding logical button numbers, unique
+   candidates, identical advertised event sets, and a template mapping with
+   no retained unadvertised events. Already assigned buttons and sources with
+   saved mappings are never overwritten. Numbering and
+   matching event names do not prove physical button order or event meaning:
+   verify each on the device before confirming. Bus-event sources have no
+   automatic suggestions and must be assigned individually.
    Repeat for each button. For bus events the ID must match the payload's `button_id`,
    `subtype`, or `endpoint_id`; the payload's `device_id` (or `switch_id` when
    no `device_id` is present) must match the switch ID entered during setup.

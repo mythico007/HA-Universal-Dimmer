@@ -11,8 +11,8 @@ from .domain import EventType, validate_circuit_config
 def activation_issues(hass: Any, data: dict[str, Any]) -> dict[str, set[str]]:
     """Check configuration and current references without executing actions."""
     import voluptuous as vol
-    from homeassistant.core import ServiceCall, SupportsResponse
-    from homeassistant.helpers import service as service_helper
+    from homeassistant.core import SupportsResponse
+    from homeassistant.helpers import target as target_helper
 
     circuit = validate_circuit_config(data)
     issues: dict[str, set[str]] = {
@@ -104,8 +104,11 @@ def activation_issues(hass: Any, data: dict[str, Any]) -> dict[str, set[str]]:
                 try:
                     if handler.schema:
                         service_data = handler.schema(service_data)
-                    selected = service_helper.async_extract_referenced_entity_ids(
-                        hass, ServiceCall(domain, name, service_data), expand_group=False
+                    target_selection = getattr(target_helper, "TargetSelection", None)
+                    if target_selection is None:
+                        target_selection = target_helper.TargetSelectorData
+                    selected = target_helper.async_extract_referenced_entity_ids(
+                        hass, target_selection(service_data), expand_group=False
                     )
                 except (vol.Invalid, TypeError, ValueError):
                     issues["data"].add(location)

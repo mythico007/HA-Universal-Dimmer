@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Fixed action-target validation during setup and editing on Home Assistant
+  versions that removed the deprecated service target helper.
+
 ## 0.1.0
 
 - Added guided configuration of switches, event sources, button assignments,
