@@ -1,15 +1,44 @@
-# HA-Universal-Dimmer
+# Universal Smart Dimmer
 
-A Home Assistant integration for customizable multi-button switches, flexible actions, and smooth brightness and color dimming.
+Universal Smart Dimmer is a custom Home Assistant integration for assigning
+actions and hold-to-dim behavior to multi-button switches. It uses configured
+event sources and explicit mappings rather than assuming that every
+manufacturer's buttons send the same events.
 
 ![Universal Smart Dimmer](custom_components/universal_smart_dimmer/brand/icon.png)
 
-## License
+## Features and limits
 
-This project is licensed under the [Apache License 2.0](LICENSE). A copy is
-also included in the integration directory for HACS installations.
+- Configure one, two or four buttons and assign ordered service actions to
+  their events.
+- Discover eligible Home Assistant event entities for a selected device, map
+  their advertised event names explicitly, or configure bus events manually.
+- Hold a button to dim or brighten one light, with an optional reusable
+  brightness and color profile. Release or a safety timeout stops the hold.
+- Review assignments in the options flow or edit them in an administrator-only
+  sidebar matrix.
 
-## HACS installation
+Automatic interpretation of arbitrary vendor events and device triggers,
+full Home Assistant script actions, and multi-light dimming profiles are not
+supported. Matter aliases are experimental. The real Home Assistant frontend,
+minimum supported version, and broad physical-device compatibility have not
+yet been verified; see [Release readiness](#release-readiness).
+
+## Requirements
+
+- Home Assistant 2025.8.0 or later. This minimum is based on the upstream
+  options-flow API and has not been runtime-tested. Source inspection confirms
+  selected APIs, including `OptionsFlowWithReload` and `StaticPathConfig`, are
+  present in [Home Assistant 2025.8.0](https://github.com/home-assistant/core/tree/2025.8.0).
+- A switch that exposes usable event entities or bus events, and the ability
+  to identify what its events mean before assigning actions.
+- For hold-to-dim, a light that is already on and reports brightness and a
+  supported dimmable color mode.
+- HACS only if using the HACS installation method.
+
+## Installation
+
+### HACS custom repository
 
 1. Open HACS in Home Assistant.
 2. Open **Integrations**.
@@ -19,27 +48,20 @@ also included in the integration directory for HACS installations.
 6. Restart Home Assistant.
 7. Open **Settings > Devices & services**, choose **Add integration**, and select **Universal Smart Dimmer**.
 
-The repository root contains `hacs.json`, and the integration is located at `custom_components/universal_smart_dimmer/`.
-These steps use HACS's custom-repository route; a default-catalog listing is a
-separate submission. Home Assistant 2025.8.0 or later is required by the
-options-flow API. This minimum is based on the upstream API, not a successful
-runtime test.
+These steps use HACS's custom-repository route; inclusion in the HACS default
+catalog is a separate process. No release has been published yet, and
+installation through HACS has not been verified end to end.
 
-## Sprint 1 - Architecture and data model
+### Manual installation
 
-The repository now contains the foundation for an installable custom integration:
+1. Copy the complete `custom_components/universal_smart_dimmer` directory from
+   this repository into your Home Assistant configuration directory under
+   `custom_components/universal_smart_dimmer`.
+2. Restart Home Assistant.
+3. Open **Settings > Devices & services**, choose **Add integration**, and
+   select **Universal Smart Dimmer**.
 
-- `custom_components/universal_smart_dimmer/`: Home Assistant integration, setup/unload lifecycle and config flow.
-- `domain.py`: Vendor-independent normalized event model, dynamic button model, state-transition model and configuration classes.
-- `tests/`: Focused tests for the sprint increment.
-
-The current configuration schema is version `1`. Each circuit has an ID, switch ID, activation state, execution parameters, dimmer profile references and a dynamic list of buttons. One, two and four buttons are accepted. Each button has independent event-to-action mappings.
-
-The normalized event types are `single_press`, `double_press`, `triple_press`, `before_hold`, `hold` and `after_hold`. Unknown event names are ignored by the event adapter.
-
-Legacy A/B configurations without `schema_version` can be migrated to dynamic `button_1`/`button_2` IDs. Unsupported legacy fields or malformed mappings are rejected rather than silently deleted.
-
-## Current functionality and limitations
+## Guided setup
 
 The event adapter can subscribe to configured Home Assistant bus event types,
 filter by switch and button source IDs, and map known event names to normalized
@@ -53,9 +75,11 @@ Action errors are logged and stop that event's list by default; setting
 run independently so that a slow action cannot block release-event handling.
 Running action tasks are cancelled when their configuration entry is unloaded.
 
-### Configure events and actions
+### Configure events, actions and dimming
 
-The first-setup assistant collects a draft without creating an entry:
+The first-setup assistant collects a draft without creating an entry. The
+normalized events available for assignment are `single_press`, `double_press`,
+`triple_press`, `before_hold`, `hold` and `after_hold`:
 
 1. Select a Home Assistant device for event-entity discovery, or when its ID
    appears in the switch's bus events. Otherwise enter the matching switch ID
@@ -120,7 +144,10 @@ The first-setup assistant collects a draft without creating an entry:
    maximum brightness, so a partial range takes proportionally less time.
    Defaults are shown above. A button cannot combine dimming with enabled
    `hold` actions. Release (`after_hold`) stops the associated dimming
-   automatically.
+   automatically. For a device verified to emit `long_press` and
+   `long_release` for a hold, map those raw events to `hold` and `after_hold`
+   respectively. If it also emits `multi_press_1` after release, leave that
+   event ignored unless its additional action is known to be safe.
 6. Review the draft, return to edit the switch, sources, actions or dimming as
    needed, and validate before saving. Changing the button count requires
    restarting setup. Select whether the entry should be active after saving. Assigned
@@ -128,6 +155,8 @@ The first-setup assistant collects a draft without creating an entry:
    registered service schemas and referenced targets are checked without
    executing actions. Until the final confirmation no entry is created; a
    cancelled flow loses its draft.
+
+### Manage assignments
 
 After setup, open the integration's **Configure** button under
 **Settings > Devices & services** to use the same editors. Changes to a saved
@@ -170,6 +199,8 @@ permissions, runtime state or device-specific service behavior. Subsequent
 Home Assistant changes can still make an action fail; Home Assistant
 also validates service data when it runs. The integration does not continuously
 revalidate or automatically deactivate an already-active circuit.
+
+### Hold-to-dim behavior
 
 The light must already be on, report a valid brightness, and advertise a
 dimmable color mode. Only one hold at a time may control a light across
@@ -224,7 +255,12 @@ interpretation of vendor event names, full Home Assistant script actions,
 public dimmer actions, multi-light profiles, and broad hardware compatibility
 validation are not implemented.
 
-### Selected backlog status: Sprints 6–9
+## Implementation and backlog status
+
+The configuration schema is version `1`: each circuit has a switch, activation
+state, execution parameters and a dynamic set of button assignments. Legacy
+A/B configurations without `schema_version` can be migrated to `button_1` and
+`button_2`; unsupported or malformed legacy data is rejected.
 
 This summarizes the listed stories only; it is not a claim that the full
 backlog or these entire sprints are complete.
@@ -262,7 +298,7 @@ backlog or these entire sprints are complete.
   compatibility, and hardware timing remain unverified. HACS/Hassfest must
   pass on the intended release revision; a default-catalog listing is separate.
 
-### Troubleshooting
+## Troubleshooting
 
 - If no events arrive, check the bus event type and payload using Home
   Assistant's developer event tools. The device/switch ID and button source ID
@@ -298,8 +334,8 @@ observations and their limits are recorded in `CHANGELOG.md`. In particular,
 `multi_press_1` was observed after hold release and its meaning is not inferred.
 An automated integration test with Home Assistant doubles verifies explicit
 `long_press`/`long_release` mapping and ignores an unmapped trailing event. One
-live test entry used that mapping on a single device: a hold dimmed
-`light.lumino` from brightness 128 to 54, and a separate temporary brightening
+live test entry used that mapping on a single device: a hold dimmed a test
+light from brightness 128 to 54, and a separate temporary brightening
 test moved it from 54 to 128. Both releases were followed by `multi_press_1`,
 which was left unmapped; no further light state changes were observed after
 release. This is limited evidence for one device and one light, not a guarantee
@@ -324,3 +360,8 @@ broad hardware compatibility; see the limited, single-device observations in
 The project license names mythico007 with a `Copyright 2026` notice. Follow
 the exact [HACS and release checklist](docs/RELEASE_CHECKLIST.md) before
 publishing.
+
+## License
+
+This project is licensed under the [Apache License 2.0](LICENSE). A copy is
+also included in the integration directory for HACS installations.

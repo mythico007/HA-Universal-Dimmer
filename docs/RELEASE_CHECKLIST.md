@@ -19,6 +19,16 @@ release.
   copyright notice `Copyright 2026 mythico007`. Review applicable
   third-party notices before distribution. Confirm GitHub recognizes the
   license on the default branch; the HACS check uses GitHub's detected license.
+  The manifest declares no third-party `requirements`; Home Assistant and
+  `voluptuous` are imported from the runtime. No vendored library or separate
+  third-party notice was identified in the tracked file inventory. This does
+  not establish the provenance or license obligations of every code fragment.
+- [ ] Confirm the logo's usage rights and any required notices. The original
+  generated image's embedded C2PA manifest identifies GitHub Copilot as its
+  claim generator and marks its creation as algorithmic media; offline
+  verification did not establish trust in the signing credential. The resized
+  repository icon contains no C2PA manifest. These observations do not
+  establish ownership or licensing.
 - [ ] Confirm that `custom_components/universal_smart_dimmer/brand/icon.png`
   is a 256x256 PNG and that the public repository has relevant topics and a
   description. A default-catalog brand listing is a separate external step.
@@ -29,7 +39,9 @@ release.
 - [ ] Verify supported Home Assistant versions using the real frontend,
   including install/setup, options editing, matrix interactions, activation,
   upgrade/migration, unload and restart. Validate representative physical
-  devices before making compatibility claims.
+  devices before making compatibility claims. Source inspection found selected
+  APIs used by the integration in Home Assistant 2025.8.0, but did not test
+  runtime behavior or establish minimum-version compatibility.
 - [ ] Review the final changes, release notes, integration version, HACS
   metadata, license notices and known limitations. Confirm that the repository
   is public and that GitHub Actions is enabled and allowed to run the
