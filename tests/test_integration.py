@@ -7,6 +7,7 @@ from custom_components.universal_smart_dimmer.const import (
     CONFIG_VERSION,
     SUPPORTED_BUTTON_COUNTS,
 )
+from custom_components.universal_smart_dimmer import CONFIG_SCHEMA
 from custom_components.universal_smart_dimmer.domain import EventSourceNormalizer
 from custom_components.universal_smart_dimmer.event_adapter import (
     HomeAssistantButtonEventAdapter,
@@ -14,6 +15,10 @@ from custom_components.universal_smart_dimmer.event_adapter import (
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_integration_is_config_entry_only():
+    assert CONFIG_SCHEMA == ("entry_only", "universal_smart_dimmer")
 
 
 def test_hacs_package_includes_the_repository_license():

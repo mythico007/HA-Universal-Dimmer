@@ -1,9 +1,10 @@
 {
   "domain": "universal_smart_dimmer",
   "name": "Universal Smart Dimmer",
+  "categories": ["plugs_switches"],
   "codeowners": ["@mythico007"],
   "config_flow": true,
-  "dependencies": ["panel_custom"],
+  "dependencies": ["http", "panel_custom"],
   "documentation": "https://github.com/mythico007/HA-Universal-Dimmer",
   "iot_class": "local_push",
   "integration_type": "device",

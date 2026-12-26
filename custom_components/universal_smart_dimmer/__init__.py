@@ -6,6 +6,8 @@ import asyncio
 from copy import deepcopy
 from typing import TYPE_CHECKING, Any
 
+from homeassistant.helpers import config_validation as cv
+
 from .actions import HomeAssistantActionDispatcher
 from .const import DOMAIN
 from .dimming import DimmingCoordinator
@@ -23,6 +25,8 @@ from .event_entities import configured_mapping
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
     from homeassistant.core import Context, HomeAssistant
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
 async def async_setup(hass: "HomeAssistant", config: dict[str, Any]) -> bool:

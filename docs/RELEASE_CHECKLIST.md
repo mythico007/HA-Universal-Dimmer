@@ -17,7 +17,11 @@ release.
   clearly distinguished from automated test results.
 - [ ] Confirm both Apache-2.0 license copies are identical and retain the
   copyright notice `Copyright 2026 mythico007`. Review applicable
-  third-party notices before distribution.
+  third-party notices before distribution. Confirm GitHub recognizes the
+  license on the default branch; the HACS check uses GitHub's detected license.
+- [ ] Confirm that `custom_components/universal_smart_dimmer/brand/icon.png`
+  is present and that the public repository has relevant topics and a
+  description. A default-catalog brand listing is a separate external step.
 - [ ] Run the local test suite with `python -m pytest -q`. Parse
   `hacs.json`, the integration manifest, translation JSON files and
   `strings.json`; parse the GitHub Actions workflow as YAML; run

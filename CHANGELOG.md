@@ -9,6 +9,7 @@
   mapping of advertised event names, alongside manual bus-event configuration.
 - Added activation and active-edit checks for configured actions and references.
 - Added the Apache License 2.0.
+- Added the integration brand icon for Home Assistant and HACS surfaces.
 
 ### Known limitations
 

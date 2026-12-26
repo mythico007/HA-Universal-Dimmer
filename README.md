@@ -2,6 +2,8 @@
 
 A Home Assistant integration for customizable multi-button switches, flexible actions, and smooth brightness and color dimming.
 
+![Universal Smart Dimmer](custom_components/universal_smart_dimmer/brand/icon.png)
+
 ## License
 
 This project is licensed under the [Apache License 2.0](LICENSE). A copy is
@@ -257,8 +259,8 @@ backlog or these entire sprints are complete.
   under concurrent events.
 - **US-048–051, US-090:** Apache-2.0 has been selected and its license text is
   included. Minimum-supported-version compatibility, broad physical-device
-  compatibility, and hardware timing remain unverified. HACS/Hassfest live
-  validation and a default-catalog listing remain external checks.
+  compatibility, and hardware timing remain unverified. HACS/Hassfest must
+  pass on the intended release revision; a default-catalog listing is separate.
 
 ### Troubleshooting
 
@@ -311,13 +313,13 @@ unchanged.
 ## Release readiness
 
 The manifest contains the integration version, and HACS metadata and an
-installation workflow are present, but their live HACS/Hassfest results have
-not been verified here. Before publication, validate the UI and lifecycle in a
-supported Home Assistant runtime and measure behavior on representative
-devices. [Version 0.1.0 notes](CHANGELOG.md) describe the current work. Automated
-tests do not establish broad hardware compatibility; see the limited,
-single-device observations in `CHANGELOG.md`. No release is implied by the
-tests or live checks.
+HACS/Hassfest workflow are present. Require both remote validation jobs to pass
+on the exact release revision; local tests do not substitute. Before
+publication, validate the UI and lifecycle in a supported Home Assistant
+runtime and measure behavior on representative devices. [Version 0.1.0
+notes](CHANGELOG.md) describe the current work. Automated tests do not establish
+broad hardware compatibility; see the limited, single-device observations in
+`CHANGELOG.md`. No release is implied by the tests or live checks.
 
 The project license names mythico007 with a `Copyright 2026` notice. Follow
 the exact [HACS and release checklist](docs/RELEASE_CHECKLIST.md) before
