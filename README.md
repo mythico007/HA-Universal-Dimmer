@@ -127,6 +127,14 @@ the example below; devices can behave differently.
    matching event names do not prove physical button order or event meaning:
    verify each on the device before confirming. Bus-event sources have no
    automatic suggestions and must be assigned individually.
+   Entities already assigned to another button are omitted from the source
+   list. To move one, select **Return to button selection without saving this
+   edit**, choose the currently assigned button and use **Clear this button's
+   assignment** first. Then select the desired button and assign the source.
+   Returning discards the current source edit, not the previously saved setup
+   draft or existing options. When editing an active circuit, clearing a
+   source needed by an action or dimming may require explicitly saving the
+   circuit inactive before it can be reassigned.
    Repeat for each button. For bus events the ID must match the payload's `button_id`,
    `subtype`, or `endpoint_id`; the payload's `device_id` (or `switch_id` when
    no `device_id` is present) must match the switch ID entered during setup.

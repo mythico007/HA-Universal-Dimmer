@@ -384,6 +384,122 @@ def test_source_and_button_assignment_validate_and_preserve_existing_options(opt
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("wizard", [False, True])
+def test_source_conflict_can_be_corrected_after_accepting_suggestions(options_flow, monkeypatch, wizard):
+    async def run():
+        module = sys.modules["custom_components.universal_smart_dimmer.config_flow"]
+        choices = {
+            "event.switch_1": ["press"],
+            "event.switch_2": ["press"],
+            "event.switch_3": ["press"],
+        }
+        monkeypatch.setattr(module, "discover_event_entities", lambda hass, device: choices)
+        if wizard:
+            flow = module.UniversalSmartDimmerConfigFlow()
+            flow.hass = options_flow.hass
+            await flow.async_step_user({"name": "Room", "device_id": "device123", "button_count": 2})
+            await flow.async_step_source({"event_source": "event_entity"})
+        else:
+            flow = options_flow
+            flow.config_entry.data["switch_id"] = "device123"
+            save(flow, await flow.async_step_source({"event_source": "event_entity"}))
+        await flow.async_step_button({"button": "button_1"})
+        await flow.async_step_button_source({"discovered_entity": "event.switch_1"})
+        await flow.async_step_event_entity_mapping({
+            "event_1": "single_press", "suggest_other_buttons": True,
+        })
+        result = await flow.async_step_source_suggestions({"apply_suggestions": True})
+        if not wizard:
+            save(flow, result)
+        before = flow._data()
+        form = await flow.async_step_button({"button": "button_1"})
+        assert default_for(form["data_schema"], "discovered_entity") == "event.switch_1"
+        assert default_for(form["data_schema"], "source_id") == ""
+        assert {item["value"] for item in form["data_schema"]["discovered_entity"].config["options"]} == {
+            "event.switch_1", "event.switch_3"
+        }
+        result = await flow.async_step_button_source({"source_id": "event.switch_2"})
+        assert result["errors"]["base"] == "duplicate_source"
+        assert flow._data() == before
+        assert default_for(result["data_schema"], "back_to_buttons") is False
+        result = await flow.async_step_button_source({
+            "source_id": "event.switch_2", "back_to_buttons": True
+        })
+        assert result["step_id"] == "button"
+        assert flow._data() == before
+        await flow.async_step_button({"button": "button_2"})
+        result = await flow.async_step_button_source({"clear_source": True})
+        if not wizard:
+            save(flow, result)
+        data = flow._data()
+        assert data["buttons"][0] == before["buttons"][0]
+        assert data["buttons"][1]["source_id"] is None
+        assert data["buttons"][1]["available_events"] == []
+        form = await flow.async_step_button({"button": "button_1"})
+        assert "event.switch_2" in {
+            item["value"] for item in form["data_schema"]["discovered_entity"].config["options"]
+        }
+        result = await flow.async_step_button_source({"discovered_entity": "event.switch_2"})
+        assert result["step_id"] == "event_entity_mapping"
+        assert flow._data()["buttons"][0]["source_id"] == "event.switch_1"
+        result = await flow.async_step_event_entity_mapping({"event_1": "single_press"})
+        if not wizard:
+            save(flow, result)
+        assert flow._data()["buttons"][0]["source_id"] == "event.switch_2"
+
+    asyncio.run(run())
+
+
+def test_editing_assigned_discovered_source_allows_manual_replacement(options_flow, monkeypatch):
+    async def run():
+        module = sys.modules["custom_components.universal_smart_dimmer.config_flow"]
+        monkeypatch.setattr(module, "discover_event_entities", lambda hass, device: {
+            "event.switch_1": ["press"], "event.switch_3": ["press"]
+        })
+        flow = options_flow
+        flow.config_entry.data["switch_id"] = "device123"
+        flow.config_entry.data["buttons"][0]["source_id"] = "event.switch_1"
+        save(flow, await flow.async_step_source({"event_source": "event_entity"}))
+        await flow.async_step_button({"button": "button_1"})
+        result = await flow.async_step_button_source({
+            "source_id": "event.switch_3", "discovered_entity": "event.switch_1"
+        })
+        assert result["step_id"] == "event_entity_mapping"
+        assert flow._entity_mapping_source == "event.switch_3"
+
+    asyncio.run(run())
+
+
+def test_clearing_source_on_active_circuit_requires_inactive_confirmation(options_flow):
+    async def run():
+        flow = options_flow
+        data = flow.config_entry.data
+        data["active"] = True
+        data["execution_parameters"].update(event_source="generic", event_types=["test_event"])
+        data["buttons"][0]["source_id"] = "key_1"
+        data["buttons"][0]["event_actions"] = {"single_press": [{
+            "service": "light.turn_on", "target": {"entity_id": "light.room"}
+        }]}
+        flow.hass.services = SimpleNamespace(async_services_for_domain=lambda domain: {
+            "turn_on": SimpleNamespace(schema=None, supports_response=None)
+        })
+        before = deepcopy(data)
+        await flow.async_step_button({"button": "button_1"})
+        result = await flow.async_step_button_source({"clear_source": True})
+        assert result["step_id"] == "save_inactive"
+        assert result["errors"]["base"] == "activation_invalid"
+        assert flow.config_entry.options == {}
+        assert data == before
+        result = await flow.async_step_save_inactive({"save_inactive": True})
+        save(flow, result)
+        updated = flow._data()
+        assert updated["active"] is False
+        assert updated["buttons"][0]["source_id"] is None
+        assert updated["buttons"][0]["event_actions"] == before["buttons"][0]["event_actions"]
+
+    asyncio.run(run())
+
+
 def test_discovery_offers_live_registered_event_entities_for_explicit_mapping(options_flow, monkeypatch):
     async def run():
         flow = options_flow

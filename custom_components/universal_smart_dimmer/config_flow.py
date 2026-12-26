@@ -219,19 +219,30 @@ class _CircuitEditor:
         button = next(item for item in data["buttons"] if item["button_id"] == self._button_id)
         is_entity = data.get("execution_parameters", {}).get("event_source") == "event_entity"
         choices = discover_event_entities(self.hass, data["switch_id"]) if is_entity else {}
+        used_sources = {
+            item.get("source_id") for item in data["buttons"]
+            if item["button_id"] != self._button_id and item.get("source_id")
+        }
+        selectable = {source: events for source, events in choices.items() if source not in used_sources}
         errors: dict[str, str] = {}
         if user_input is not None:
+            if user_input.get("back_to_buttons") is True:
+                return await self.async_step_button()
+            if user_input.get("clear_source") is True:
+                button["source_id"] = None
+                if is_entity:
+                    button["available_events"] = []
+                return self._save(data)
             manual = user_input.get("source_id", "").strip()
             selected = user_input.get("discovered_entity", "")
-            source_id = selected or manual
-            if selected and (selected not in choices or manual):
+            source_id = manual or selected
+            if selected and selected not in choices:
+                errors["base"] = "invalid_input"
+            elif manual and selected and selected not in (manual, button.get("source_id")):
                 errors["base"] = "invalid_input"
             elif is_entity and source_id and source_id not in choices:
                 errors["base"] = "unknown_event_entity"
-            if source_id and any(
-                item["button_id"] != self._button_id and item.get("source_id") == source_id
-                for item in data["buttons"]
-            ):
+            elif source_id and source_id in used_sources:
                 errors["base"] = "duplicate_source"
             elif not errors:
                 button["source_id"] = source_id or None
@@ -244,13 +255,21 @@ class _CircuitEditor:
                         return await self.async_step_event_entity_mapping()
                     button["available_events"] = []
                 return self._save(data)
+        current = button.get("source_id") or ""
         fields = {
-            vol.Optional("source_id", default=(user_input or {}).get("source_id", button.get("source_id") or "")): str
+            vol.Optional(
+                "source_id",
+                default=(user_input or {}).get("source_id", "" if current in selectable else current),
+            ): str,
+            vol.Optional("clear_source", default=False): bool,
+            vol.Optional("back_to_buttons", default=False): bool,
         }
-        if choices:
-            fields[vol.Optional("discovered_entity")] = selector.SelectSelector({
+        if selectable:
+            selected = (user_input or {}).get("discovered_entity", current)
+            default = {"default": selected} if selected in selectable else {}
+            fields[vol.Optional("discovered_entity", **default)] = selector.SelectSelector({
                 "options": [{"value": entity_id, "label": f"{entity_id} ({', '.join(events)})"}
-                            for entity_id, events in sorted(choices.items())]
+                            for entity_id, events in sorted(selectable.items())]
             })
         schema = vol.Schema(fields)
         return self.async_show_form(
