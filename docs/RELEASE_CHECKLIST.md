@@ -20,7 +20,7 @@ release.
   third-party notices before distribution. Confirm GitHub recognizes the
   license on the default branch; the HACS check uses GitHub's detected license.
 - [ ] Confirm that `custom_components/universal_smart_dimmer/brand/icon.png`
-  is present and that the public repository has relevant topics and a
+  is a 256x256 PNG and that the public repository has relevant topics and a
   description. A default-catalog brand listing is a separate external step.
 - [ ] Run the local test suite with `python -m pytest -q`. Parse
   `hacs.json`, the integration manifest, translation JSON files and

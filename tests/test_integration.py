@@ -1,4 +1,5 @@
 import json
+import struct
 from pathlib import Path
 
 import pytest
@@ -25,6 +26,13 @@ def test_hacs_package_includes_the_repository_license():
     assert (ROOT / "LICENSE").read_bytes() == (
         ROOT / "custom_components" / "universal_smart_dimmer" / "LICENSE"
     ).read_bytes()
+
+
+def test_brand_icon_has_hassfest_dimensions():
+    icon = ROOT / "custom_components" / "universal_smart_dimmer" / "brand" / "icon.png"
+    data = icon.read_bytes()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    assert struct.unpack(">II", data[16:24]) == (256, 256)
 
 
 def test_manifest_is_loadable():
