@@ -42,9 +42,102 @@ Action errors are logged and stop that event's list by default; setting
 run independently so that a slow action cannot block release-event handling.
 Running action tasks are cancelled when their configuration entry is unloaded.
 
-**The setup flow does not yet configure event sources, physical button
-assignments, or actions.** Consequently, a newly created circuit does not yet
-react to a switch without additional configuration support. Automatic device
-discovery, action editing, public dimmer actions, real light dimming and
-hold-to-dim safety handling are not implemented. Do not rely on the current
-controller or sequence filter for controlling real dimming operations.
+### Configure events and actions
+
+After adding the integration, open its **Configure** button under
+**Settings > Devices & services**:
+
+1. Select **Event source** and enter one or more comma-separated Home Assistant
+   event bus types, for example `my_switch_event`. Select `generic` for the six
+   normalized event names listed above. The `matter` aliases are experimental.
+2. Select **Button source**, choose a logical button, and enter its source ID.
+   Repeat for each button. The ID must match the event payload's `button_id`,
+   `subtype`, or `endpoint_id`; the payload's `device_id` (or `switch_id` when
+   no `device_id` is present) must match the switch ID entered during setup.
+   Use Home Assistant's developer event tools to inspect the actual payload.
+3. Select **Button event actions**, choose a button and event, then enter an
+   ordered JSON array. For example:
+
+   ```json
+   [
+     {"service": "light.turn_on", "target": {"entity_id": "light.living_room"}},
+     {"service": "scene.turn_on", "target": {"entity_id": "scene.evening"}}
+   ]
+   ```
+
+   Each item may also specify `data`, `enabled`, and `continue_on_error`.
+   Save `[]` to clear that event's actions. Other button assignments are retained.
+   The integration reloads after changes.
+4. For continuous dimming, select **Hold dimming**, choose a button, and enter
+   an assignment such as:
+
+   ```json
+   {
+     "entity_id": "light.living_room",
+     "direction": "brighten",
+     "duration": 10,
+     "min_brightness": 1,
+     "max_brightness": 255,
+     "update_interval": 0.2,
+     "max_hold_seconds": 30
+   }
+   ```
+
+   Use `dim` for decreasing brightness and `null` to remove the assignment.
+   Times are seconds; `duration` describes the full range from minimum to
+   maximum brightness, so a partial range takes proportionally less time.
+   Defaults are shown above. A button cannot combine dimming with enabled
+   `hold` actions. Release (`after_hold`) stops the associated dimming
+   automatically.
+
+The form checks the JSON structure, action service format, and duplicate source
+IDs. Home Assistant validates service-specific parameters when an action runs;
+service availability and target existence are not checked when saving.
+
+The light must already be on, report a valid brightness, and advertise a
+dimmable color mode. Only one hold at a time may control a light across
+integration entries; other lights remain independent. A timeout ends a hold
+even if release is missing. After a timeout or a conflicting hold, a release
+is required before the same button can start another hold. Stops prevent new
+dimming commands, but cannot undo a command already handed to Home Assistant
+or guarantee when a physical lamp stops responding. Events without sequence
+identifiers cannot distinguish every delayed release from a new hold.
+
+### Reusable color profiles
+
+Select **Dimming profiles** to define profiles shared by buttons in the same
+circuit. Each profile currently targets one light. For example:
+
+```json
+{
+  "living_room": {
+    "entity_id": "light.living_room",
+    "duration": 10,
+    "color_mode": "color_temp",
+    "start_kelvin": 2700,
+    "end_kelvin": 6500
+  }
+}
+```
+
+In **Hold dimming**, assign it to one button with
+`{"profile_id":"living_room","direction":"brighten"}` and to another with
+`{"profile_id":"living_room","direction":"dim"}`. Changing the profile applies
+to both after reload; a profile assigned to a button cannot be deleted.
+
+For RGB, use `"color_mode":"rgb"`, `"start_rgb":[0,0,255]`, and
+`"end_rgb":[255,0,0]`. Endpoints correspond to minimum and maximum brightness;
+Kelvin endpoints may be in either order. The current light color is used as the
+starting point, then interpolated toward the endpoint for the hold direction.
+This avoids an intentional color jump when reversing direction, even if the
+current color is not on the configured profile.
+
+The light must report a supported color mode and its current color. Color
+temperature mode additionally requires reported Kelvin limits and endpoints
+inside those limits. For a color profile, the current brightness must be
+within the configured brightness range. Unsupported or incomplete light state
+is logged and no dimming command is sent. Device capabilities are checked when
+the hold starts, not when the profile is saved.
+
+Automatic device discovery, graphical action selection, public dimmer actions,
+multi-light profiles, and hardware compatibility validation are not implemented.

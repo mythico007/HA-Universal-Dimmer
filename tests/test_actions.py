@@ -143,10 +143,10 @@ def test_invalid_action_services_are_rejected(service):
 def test_event_subscription_dispatch_and_unload_isolate_entries():
     async def run():
         hass = FakeHass()
-        first = SimpleNamespace(entry_id="first", data=make_data())
+        first = SimpleNamespace(entry_id="first", data=make_data(), options={})
         second_data = make_data()
         second_data["switch_id"] = "switch.other"
-        second = SimpleNamespace(entry_id="second", data=second_data)
+        second = SimpleNamespace(entry_id="second", data=second_data, options={})
         await async_setup_entry(hass, first)
         await async_setup_entry(hass, second)
         context = object()
@@ -181,7 +181,7 @@ def test_release_action_is_not_blocked_and_unload_cancels_pending_actions():
     async def run():
         hass = FakeHass()
         hass.services.block = asyncio.Event()
-        entry = SimpleNamespace(entry_id="first", data=make_data())
+        entry = SimpleNamespace(entry_id="first", data=make_data(), options={})
         await async_setup_entry(hass, entry)
         for event_name in ("single_press", "after_hold"):
             await hass.bus.fire("test_event", {

@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
+import math
 import re
 from typing import Iterable, Mapping, Protocol, Sequence
 import uuid
@@ -158,6 +159,146 @@ class ActionConfig:
 
 
 @dataclass(frozen=True)
+class DimmingConfig:
+    """A bounded hold-to-dim assignment for one light."""
+
+    entity_id: str
+    direction: str
+    duration: float = 10.0
+    min_brightness: int = 1
+    max_brightness: int = 255
+    update_interval: float = 0.2
+    max_hold_seconds: float = 30.0
+    color_mode: str = "brightness"
+    start_kelvin: int | None = None
+    end_kelvin: int | None = None
+    start_rgb: tuple[int, int, int] | None = None
+    end_rgb: tuple[int, int, int] | None = None
+
+    @classmethod
+    def from_dict(cls, value: Mapping[str, object]) -> DimmingConfig:
+        allowed = {
+            "entity_id", "direction", "duration", "min_brightness",
+            "max_brightness", "update_interval", "max_hold_seconds",
+            "color_mode", "start_kelvin", "end_kelvin", "start_rgb", "end_rgb",
+        }
+        if set(value) - allowed:
+            raise ConfigValidationError("Unknown dimming settings")
+        entity_id = value.get("entity_id")
+        direction = value.get("direction")
+        if not isinstance(entity_id, str) or not re.fullmatch(r"light\.[a-z0-9_]+", entity_id):
+            raise ConfigValidationError("Dimming requires a valid light entity ID")
+        if direction not in ("brighten", "dim"):
+            raise ConfigValidationError("Dimming direction must be brighten or dim")
+        numbers = {}
+        for key, default, minimum, maximum in (
+            ("duration", 10.0, 0.1, 3600.0),
+            ("update_interval", 0.2, 0.1, 60.0),
+            ("max_hold_seconds", 30.0, 0.1, 3600.0),
+        ):
+            number = value.get(key, default)
+            if (
+                isinstance(number, bool)
+                or not isinstance(number, (int, float))
+                or not minimum <= number <= maximum
+                or not math.isfinite(number)
+            ):
+                raise ConfigValidationError(f"Invalid dimming {key}")
+            numbers[key] = float(number)
+        lower = value.get("min_brightness", 1)
+        upper = value.get("max_brightness", 255)
+        if (
+            type(lower) is not int
+            or type(upper) is not int
+            or not 1 <= lower < upper <= 255
+        ):
+            raise ConfigValidationError("Invalid dimming brightness limits")
+        color_mode = value.get("color_mode", "brightness")
+        color_keys = {"start_kelvin", "end_kelvin", "start_rgb", "end_rgb"}
+        start_kelvin = end_kelvin = None
+        start_rgb = end_rgb = None
+        if color_mode == "brightness":
+            if color_keys & set(value):
+                raise ConfigValidationError("Brightness mode cannot specify color endpoints")
+        elif color_mode == "color_temp":
+            if {"start_rgb", "end_rgb"} & set(value):
+                raise ConfigValidationError("Color temperature mode cannot specify RGB endpoints")
+            start_kelvin, end_kelvin = value.get("start_kelvin"), value.get("end_kelvin")
+            if any(type(kelvin) is not int or not 1 <= kelvin <= 100000 for kelvin in (start_kelvin, end_kelvin)):
+                raise ConfigValidationError("Color temperature endpoints must be positive Kelvin values")
+        elif color_mode == "rgb":
+            if {"start_kelvin", "end_kelvin"} & set(value):
+                raise ConfigValidationError("RGB mode cannot specify color temperature endpoints")
+            rgb_values = []
+            for key in ("start_rgb", "end_rgb"):
+                color = value.get(key)
+                if (
+                    not isinstance(color, (list, tuple))
+                    or len(color) != 3
+                    or any(type(channel) is not int or not 0 <= channel <= 255 for channel in color)
+                ):
+                    raise ConfigValidationError(f"Invalid {key} color")
+                rgb_values.append(tuple(color))
+            start_rgb, end_rgb = rgb_values
+        else:
+            raise ConfigValidationError("Unsupported color mode")
+        return cls(
+            entity_id=entity_id,
+            direction=direction,
+            duration=numbers["duration"],
+            min_brightness=lower,
+            max_brightness=upper,
+            update_interval=numbers["update_interval"],
+            max_hold_seconds=numbers["max_hold_seconds"],
+            color_mode=color_mode,
+            start_kelvin=start_kelvin,
+            end_kelvin=end_kelvin,
+            start_rgb=start_rgb,
+            end_rgb=end_rgb,
+        )
+
+    def to_dict(self) -> dict[str, object]:
+        result: dict[str, object] = {
+            "entity_id": self.entity_id,
+            "direction": self.direction,
+            "duration": self.duration,
+            "min_brightness": self.min_brightness,
+            "max_brightness": self.max_brightness,
+            "update_interval": self.update_interval,
+            "max_hold_seconds": self.max_hold_seconds,
+            "color_mode": self.color_mode,
+        }
+        if self.color_mode == "color_temp":
+            result.update(start_kelvin=self.start_kelvin, end_kelvin=self.end_kelvin)
+        elif self.color_mode == "rgb":
+            result.update(start_rgb=list(self.start_rgb), end_rgb=list(self.end_rgb))
+        return result
+
+
+@dataclass(frozen=True)
+class DimmingReference:
+    """A button's direction and reference to a reusable profile."""
+
+    profile_id: str
+    direction: str
+
+    @classmethod
+    def from_dict(cls, value: Mapping[str, object]) -> DimmingReference:
+        profile_id = value.get("profile_id")
+        direction = value.get("direction")
+        if set(value) != {"profile_id", "direction"}:
+            raise ConfigValidationError("A profile reference requires only profile_id and direction")
+        if not isinstance(profile_id, str) or not re.fullmatch(r"[a-z0-9_]+", profile_id):
+            raise ConfigValidationError("Invalid dimming profile ID")
+        if direction not in ("brighten", "dim"):
+            raise ConfigValidationError("Dimming direction must be brighten or dim")
+        return cls(profile_id=profile_id, direction=direction)
+
+    def to_dict(self) -> dict[str, object]:
+        return {"profile_id": self.profile_id, "direction": self.direction}
+
+
+@dataclass(frozen=True)
 class ButtonConfig:
     """Configuration for one physical or logical button."""
 
@@ -166,12 +307,17 @@ class ButtonConfig:
     event_actions: Mapping[EventType, tuple[ActionConfig, ...]]
     source_id: str | None = None
     available_events: tuple[EventType, ...] = ()
+    dimming: DimmingConfig | DimmingReference | None = None
 
     def __post_init__(self) -> None:
         if not self.button_id.strip():
             raise ConfigValidationError("button_id must not be empty")
         if not self.name.strip():
             raise ConfigValidationError("Button name must not be empty")
+        if self.dimming is not None and any(
+            action.enabled for action in self.event_actions.get(EventType.HOLD, ())
+        ):
+            raise ConfigValidationError("Dimming cannot be combined with hold actions")
 
     @classmethod
     def from_dict(cls, value: Mapping[str, object]) -> "ButtonConfig":
@@ -214,12 +360,21 @@ class ButtonConfig:
                 raise ConfigValidationError("Every action must be an object")
             event_actions[event_type] = actions
 
+        raw_dimming = value.get("dimming")
+        if raw_dimming is not None and not isinstance(raw_dimming, Mapping):
+            raise ConfigValidationError("Dimming settings must be an object")
+
         return cls(
             button_id=button_id,
             name=name,
             event_actions=event_actions,
             source_id=source_id,
             available_events=available_events,
+            dimming=(
+                DimmingReference.from_dict(raw_dimming)
+                if raw_dimming is not None and "profile_id" in raw_dimming
+                else DimmingConfig.from_dict(raw_dimming) if raw_dimming is not None else None
+            ),
         )
 
     def to_dict(self) -> dict[str, object]:
@@ -234,6 +389,7 @@ class ButtonConfig:
             "available_events": [
                 event_type.value for event_type in self.available_events
             ],
+            "dimming": self.dimming.to_dict() if self.dimming is not None else None,
         }
 
 
@@ -249,6 +405,7 @@ class CircuitConfig:
     dimmer_profile_refs: tuple[str, ...] = ()
     execution_parameters: Mapping[str, object] = field(default_factory=dict)
     active: bool = True
+    dimming_profiles: Mapping[str, DimmingConfig] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.schema_version != CONFIG_VERSION:
@@ -269,6 +426,17 @@ class CircuitConfig:
         button_ids = [button.button_id for button in self.buttons]
         if len(button_ids) != len(set(button_ids)):
             raise ConfigValidationError("Button IDs must be unique")
+        for button in self.buttons:
+            if isinstance(button.dimming, DimmingReference) and button.dimming.profile_id not in self.dimming_profiles:
+                raise ConfigValidationError(f"Unknown dimming profile: {button.dimming.profile_id}")
+
+    def resolve_dimming(self, button: ButtonConfig) -> DimmingConfig | None:
+        if isinstance(button.dimming, DimmingReference):
+            return replace(
+                self.dimming_profiles[button.dimming.profile_id],
+                direction=button.dimming.direction,
+            )
+        return button.dimming
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -280,6 +448,10 @@ class CircuitConfig:
             "dimmer_profile_refs": list(self.dimmer_profile_refs),
             "execution_parameters": dict(self.execution_parameters),
             "active": self.active,
+            "dimming_profiles": {
+                profile_id: {key: value for key, value in profile.to_dict().items() if key != "direction"}
+                for profile_id, profile in self.dimming_profiles.items()
+            },
         }
 
 
@@ -351,11 +523,22 @@ def validate_circuit_config(value: Mapping[str, object]) -> CircuitConfig:
     if len(buttons) != len(raw_buttons):
         raise ConfigValidationError("Every button must be an object")
 
-    raw_profiles = value.get("dimmer_profile_refs", [])
-    if not isinstance(raw_profiles, list) or not all(
-        isinstance(profile, str) for profile in raw_profiles
+    raw_profile_refs = value.get("dimmer_profile_refs", [])
+    if not isinstance(raw_profile_refs, list) or not all(
+        isinstance(profile, str) for profile in raw_profile_refs
     ):
         raise ConfigValidationError("dimmer_profile_refs must be a string list")
+
+    raw_profiles = value.get("dimming_profiles", {})
+    if not isinstance(raw_profiles, Mapping):
+        raise ConfigValidationError("dimming_profiles must be an object")
+    profiles: dict[str, DimmingConfig] = {}
+    for profile_id, raw_profile in raw_profiles.items():
+        if not isinstance(profile_id, str) or not re.fullmatch(r"[a-z0-9_]+", profile_id):
+            raise ConfigValidationError("Invalid dimming profile ID")
+        if not isinstance(raw_profile, Mapping) or "direction" in raw_profile or "profile_id" in raw_profile:
+            raise ConfigValidationError("Invalid dimming profile")
+        profiles[profile_id] = DimmingConfig.from_dict({**raw_profile, "direction": "brighten"})
 
     execution_parameters = value.get("execution_parameters", {})
     if not isinstance(execution_parameters, Mapping):
@@ -371,9 +554,10 @@ def validate_circuit_config(value: Mapping[str, object]) -> CircuitConfig:
         name=name,
         switch_id=switch_id,
         buttons=buttons,
-        dimmer_profile_refs=tuple(raw_profiles),
+        dimmer_profile_refs=tuple(raw_profile_refs),
         execution_parameters=dict(execution_parameters),
         active=active,
+        dimming_profiles=profiles,
     )
 
 
@@ -597,7 +781,7 @@ class EventSequencer:
 
         key = (event.switch_id, event.button_id)
         latest = self._latest.get(key)
-        if event.event_type in (EventType.BEFORE_HOLD, EventType.HOLD):
+        if event.event_type == EventType.HOLD:
             if latest is not None and event.sequence <= latest:
                 return False
             self._latest[key] = event.sequence

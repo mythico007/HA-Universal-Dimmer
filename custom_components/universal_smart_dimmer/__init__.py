@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from .actions import HomeAssistantActionDispatcher
 from .const import DOMAIN
+from .dimming import DimmingCoordinator
 from .domain import (
     DimmerController,
     EventSequencer,
@@ -30,7 +31,14 @@ async def async_setup(hass: "HomeAssistant", config: dict[str, Any]) -> bool:
 
 async def async_setup_entry(hass: "HomeAssistant", entry: "ConfigEntry") -> bool:
     """Set up one circuit configuration."""
-    circuit = validate_circuit_config(dict(entry.data))
+    circuit = validate_circuit_config(dict(entry.options.get("circuit", entry.data)))
+    domain_data = hass.data.setdefault(DOMAIN, {})
+    if "_dimming_coordinator" not in domain_data:
+        domain_data["_dimming_coordinator"] = DimmingCoordinator(hass)
+    dimming = domain_data["_dimming_coordinator"]
+    dimming_assignments = {
+        button.button_id: circuit.resolve_dimming(button) for button in circuit.buttons
+    }
     controllers = {
         button.button_id: DimmerController(circuit.circuit_id)
         for button in circuit.buttons
@@ -75,7 +83,11 @@ async def async_setup_entry(hass: "HomeAssistant", entry: "ConfigEntry") -> bool
         if controller is not None:
             if event.event_type in (EventType.BEFORE_HOLD, EventType.HOLD):
                 controller.start(event)
+                assignment = dimming_assignments[event.button_id]
+                if event.event_type == EventType.HOLD and assignment is not None:
+                    dimming.start(entry.entry_id, event, assignment, context)
             elif event.event_type == EventType.AFTER_HOLD:
+                dimming.release(entry.entry_id, event)
                 controller.stop(event)
             task = hass.async_create_task(dispatcher.dispatch_event(event, context))
             tasks.add(task)
@@ -102,7 +114,7 @@ async def async_setup_entry(hass: "HomeAssistant", entry: "ConfigEntry") -> bool
         )
         subscriptions.append(unsubscribe)
 
-    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = {
+    domain_data[entry.entry_id] = {
         "circuit": circuit,
         "controllers": controllers,
         "event_adapter": event_adapter,
@@ -114,9 +126,11 @@ async def async_setup_entry(hass: "HomeAssistant", entry: "ConfigEntry") -> bool
 
 async def async_unload_entry(hass: "HomeAssistant", entry: "ConfigEntry") -> bool:
     """Unload one circuit without affecting other circuits."""
-    runtime = hass.data[DOMAIN].pop(entry.entry_id)
+    domain_data = hass.data[DOMAIN]
+    runtime = domain_data.pop(entry.entry_id)
     for unsubscribe in runtime["subscriptions"]:
         unsubscribe()
+    domain_data["_dimming_coordinator"].stop_entry(entry.entry_id)
     tasks = tuple(runtime["tasks"])
     for task in tasks:
         task.cancel()

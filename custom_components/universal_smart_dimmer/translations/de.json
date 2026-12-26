@@ -15,5 +15,65 @@
       "invalid_button_count": "Sprint 1 unterstützt nur 1, 2 oder 4 Tasten.",
       "invalid_input": "Die Konfiguration ist ungültig."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Schaltung konfigurieren",
+        "menu_options": {
+          "source": "Ereignisquelle",
+          "button": "Tastenquelle",
+          "action": "Aktionen für Tastenereignis",
+          "dimming": "Halten zum Dimmen",
+          "profiles": "Dimmprofile"
+        }
+      },
+      "source": {
+        "title": "Ereignisquelle",
+        "description": "Home-Assistant-Ereignistypen durch Kommas getrennt eingeben.",
+        "data": { "event_source": "Ereignisformat", "event_types": "Ereignistypen" }
+      },
+      "button": {
+        "title": "Taste auswählen",
+        "data": { "button": "Taste" }
+      },
+      "button_source": {
+        "title": "Tastenquellen-ID",
+        "description": "button_id, subtype oder endpoint_id aus dem Ereignis eingeben. Leer lassen, um die Zuordnung zu entfernen.",
+        "data": { "source_id": "Quellen-ID" }
+      },
+      "action": {
+        "title": "Tastenereignis auswählen",
+        "data": { "button": "Taste", "event": "Ereignis" }
+      },
+      "action_list": {
+        "title": "Aktionsreihenfolge",
+        "description": "Ein JSON-Array mit service und optional target, data, enabled und continue_on_error eingeben. [] entfernt die Zuordnung.",
+        "data": { "actions": "Aktionen (JSON)" }
+      },
+      "dimming": {
+        "title": "Taste zum Dimmen auswählen",
+        "data": { "button": "Taste" }
+      },
+      "dimming_settings": {
+        "title": "Halten zum Dimmen",
+        "description": "Ein JSON-Objekt mit entity_id und direction oder profile_id und direction (brighten oder dim) eingeben. null entfernt die Zuordnung. Eine aktive Hold-Aktion darf nicht zusätzlich belegt sein.",
+        "data": { "settings": "Dimmparameter (JSON)" }
+      },
+      "profiles": {
+        "title": "Dimmprofile",
+        "description": "Ein JSON-Objekt mit Profil-IDs und Einstellungen eingeben. Zugeordnete Profile können nicht entfernt werden.",
+        "data": { "profiles": "Profile (JSON)" }
+      }
+    },
+    "error": {
+      "invalid_input": "Die Eingabe ist ungültig.",
+      "invalid_event_types": "Eindeutige Ereignistypen mit Buchstaben, Ziffern und Unterstrichen eingeben.",
+      "duplicate_source": "Diese Quellen-ID ist bereits einer anderen Taste zugeordnet.",
+      "invalid_actions": "Ein gültiges JSON-Aktionsarray mit unterstützten Feldern eingeben.",
+      "invalid_dimming": "Dimmparameter sind ungültig oder stehen im Konflikt mit einer aktiven Hold-Aktion.",
+      "dimming_conflict": "Die Dimmzuordnung entfernen, bevor eine aktive Hold-Aktion belegt wird.",
+      "invalid_profiles": "Die Profile sind ungültig oder ein zugeordnetes Profil wurde entfernt."
+    }
   }
 }

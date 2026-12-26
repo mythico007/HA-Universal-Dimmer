@@ -1,0 +1,253 @@
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+
+from custom_components.universal_smart_dimmer import async_setup_entry, async_unload_entry
+from custom_components.universal_smart_dimmer.dimming import DimmingCoordinator, brightness_at
+from custom_components.universal_smart_dimmer.domain import (
+    ConfigValidationError,
+    DimmingConfig,
+    EventSequencer,
+    EventType,
+    NormalizedButtonEvent,
+    create_circuit_config,
+    validate_circuit_config,
+)
+
+
+def event(button="button_1", kind=EventType.HOLD, sequence=None):
+    return NormalizedButtonEvent("switch.test", button, kind, sequence)
+
+
+def config(**overrides):
+    return DimmingConfig.from_dict({
+        "entity_id": "light.room",
+        "direction": "brighten",
+        "duration": 0.5,
+        "update_interval": 0.1,
+        "max_hold_seconds": 1.0,
+        **overrides,
+    })
+
+
+class FakeStates:
+    def __init__(self):
+        self.values = {}
+
+    def add(self, entity_id, brightness=100, modes=("brightness",), state="on"):
+        self.values[entity_id] = SimpleNamespace(
+            state=state,
+            attributes={"brightness": brightness, "supported_color_modes": modes},
+        )
+
+    def get(self, entity_id):
+        return self.values.get(entity_id)
+
+
+class FakeServices:
+    def __init__(self):
+        self.calls = []
+        self.called = asyncio.Event()
+        self.block = None
+
+    async def async_call(self, domain, service, data, *, target, blocking, context):
+        self.calls.append((domain, service, data["brightness"], target, context))
+        self.called.set()
+        if self.block:
+            await self.block.wait()
+
+
+class FakeBus:
+    def __init__(self):
+        self.listeners = {}
+
+    def async_listen(self, event_type, callback):
+        self.listeners.setdefault(event_type, []).append(callback)
+        return lambda: self.listeners[event_type].remove(callback)
+
+    async def fire(self, name, data):
+        for callback in list(self.listeners.get(name, [])):
+            await callback(SimpleNamespace(data=data, context=None))
+
+
+class FakeHass:
+    def __init__(self):
+        self.data = {}
+        self.states = FakeStates()
+        self.states.add("light.room")
+        self.services = FakeServices()
+        self.bus = FakeBus()
+
+    def async_create_task(self, coro):
+        return asyncio.create_task(coro)
+
+
+@pytest.mark.parametrize("direction,initial,elapsed,expected", [
+    ("brighten", 51, 0, 51),
+    ("brighten", 51, 5, 151),
+    ("brighten", 151, 2.5, 201),
+    ("brighten", 51, 100, 251),
+    ("dim", 201, 5, 101),
+    ("dim", 201, 100, 51),
+])
+def test_time_based_progress_respects_limits(direction, initial, elapsed, expected):
+    settings = config(
+        direction=direction, duration=10, min_brightness=51, max_brightness=251
+    )
+    assert brightness_at(settings, initial, elapsed) == expected
+
+
+@pytest.mark.parametrize("overrides", [
+    {"entity_id": "switch.room"},
+    {"direction": "left"},
+    {"duration": 0},
+    {"duration": float("nan")},
+    {"duration": 10**400},
+    {"max_hold_seconds": float("inf")},
+    {"update_interval": 0.01},
+    {"min_brightness": 100, "max_brightness": 100},
+    {"min_brightness": True},
+    {"unexpected": True},
+])
+def test_invalid_dimming_settings_are_rejected(overrides):
+    with pytest.raises(ConfigValidationError):
+        config(**overrides)
+
+
+def test_hold_and_release_stop_new_dimming_commands():
+    async def run():
+        hass = FakeHass()
+        manager = DimmingCoordinator(hass)
+        assert manager.start("one", event(), config(), None)
+        assert not manager.start("one", event(), config(), None)
+        await asyncio.wait_for(hass.services.called.wait(), 1)
+        assert hass.services.calls[0][:2] == ("light", "turn_on")
+        assert hass.services.calls[0][2] > 100
+        manager.release("one", event(kind=EventType.AFTER_HOLD))
+        count = len(hass.services.calls)
+        await asyncio.sleep(0.25)
+        assert len(hass.services.calls) == count
+        assert manager.start("one", event(), config(), None)
+        manager.stop_entry("one")
+
+    asyncio.run(run())
+
+
+def test_timeout_prevents_repeated_hold_until_release_even_with_blocked_service():
+    async def run():
+        hass = FakeHass()
+        hass.services.block = asyncio.Event()
+        manager = DimmingCoordinator(hass)
+        settings = config(max_hold_seconds=0.25)
+        assert manager.start("one", event(), settings, None)
+        await asyncio.wait_for(hass.services.called.wait(), 1)
+        await asyncio.sleep(0.25)
+        assert len(hass.services.calls) == 1
+        assert not manager.start("one", event(), settings, None)
+        manager.release("one", event(kind=EventType.AFTER_HOLD))
+        assert manager.start("one", event(), settings, None)
+        manager.stop_entry("one")
+        hass.services.block.set()
+        await asyncio.sleep(0)
+
+    asyncio.run(run())
+
+
+def test_same_light_first_hold_wins_but_other_lights_are_independent():
+    async def run():
+        hass = FakeHass()
+        hass.states.add("light.other")
+        manager = DimmingCoordinator(hass)
+        assert manager.start("one", event(sequence=10), config(), None)
+        assert not manager.start("two", event("button_2"), config(), None)
+        assert manager.start("two", event("button_3"), config(entity_id="light.other"), None)
+        manager.release("one", event(kind=EventType.AFTER_HOLD, sequence=9))
+        assert not manager.start("two", event("button_2"), config(), None)
+        manager.release("one", event(kind=EventType.AFTER_HOLD, sequence=10))
+        assert not manager.start("two", event("button_2"), config(), None)
+        manager.release("two", event("button_2", EventType.AFTER_HOLD))
+        assert manager.start("two", event("button_2"), config(), None)
+        manager.stop_entry("two")
+
+    asyncio.run(run())
+
+
+def test_stopped_new_hold_does_not_send_after_slow_previous_command():
+    async def run():
+        hass = FakeHass()
+        hass.services.block = asyncio.Event()
+        manager = DimmingCoordinator(hass)
+        assert manager.start("one", event(), config(), None)
+        await asyncio.wait_for(hass.services.called.wait(), 1)
+        manager.release("one", event(kind=EventType.AFTER_HOLD))
+        assert manager.start("two", event("button_2"), config(), None)
+        await asyncio.sleep(0.15)
+        manager.release("two", event("button_2", EventType.AFTER_HOLD))
+        hass.services.block.set()
+        await asyncio.sleep(0.25)
+        assert len(hass.services.calls) == 1
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("state,modes,brightness", [
+    ("off", ("brightness",), 100),
+    ("on", ("onoff",), 100),
+    ("on", ("brightness",), None),
+])
+def test_unavailable_or_non_dimmable_light_does_not_send_commands(state, modes, brightness, caplog):
+    async def run():
+        hass = FakeHass()
+        hass.states.add("light.room", brightness=brightness, modes=modes, state=state)
+        manager = DimmingCoordinator(hass)
+        assert manager.start("one", event(), config(), None)
+        await asyncio.sleep(0.05)
+        assert not hass.services.calls
+        assert not manager.start("one", event(), config(), None)
+        manager.release("one", event(kind=EventType.AFTER_HOLD))
+
+    asyncio.run(run())
+    assert "Dimming failed" in caplog.text
+
+
+def test_before_hold_does_not_hide_hold_with_same_sequence():
+    sequencer = EventSequencer()
+    assert sequencer.accept(event(kind=EventType.BEFORE_HOLD, sequence=7))
+    assert sequencer.accept(event(sequence=7))
+    assert not sequencer.accept(event(sequence=7))
+    assert sequencer.accept(event(kind=EventType.AFTER_HOLD, sequence=7))
+
+
+def test_dimming_configuration_rejects_enabled_hold_actions():
+    data = create_circuit_config("Room", "switch.test", 1, "id").to_dict()
+    data["buttons"][0]["dimming"] = {"entity_id": "light.room", "direction": "dim"}
+    data["buttons"][0]["event_actions"] = {"hold": [{"service": "light.turn_on"}]}
+    with pytest.raises(ConfigValidationError, match="hold actions"):
+        validate_circuit_config(data)
+
+
+def test_real_event_pipeline_starts_stops_and_unloads_dimming():
+    async def run():
+        hass = FakeHass()
+        data = create_circuit_config("Room", "switch.test", 1, "id").to_dict()
+        data["execution_parameters"] = {"event_source": "generic", "event_types": ["test_event"]}
+        data["buttons"][0]["source_id"] = "key_1"
+        data["buttons"][0]["dimming"] = {
+            "entity_id": "light.room", "direction": "dim", "duration": 0.5,
+            "update_interval": 0.1, "max_hold_seconds": 1,
+        }
+        entry = SimpleNamespace(entry_id="entry", data=data, options={})
+        await async_setup_entry(hass, entry)
+        payload = {"device_id": "switch.test", "button_id": "key_1"}
+        await hass.bus.fire("test_event", {**payload, "event": "hold"})
+        await asyncio.wait_for(hass.services.called.wait(), 1)
+        assert hass.services.calls[0][2] < 100
+        await hass.bus.fire("test_event", {**payload, "event": "after_hold"})
+        count = len(hass.services.calls)
+        await asyncio.sleep(0.25)
+        assert len(hass.services.calls) == count
+        await async_unload_entry(hass, entry)
+        assert not hass.bus.listeners["test_event"]
+
+    asyncio.run(run())
