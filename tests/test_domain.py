@@ -1,3 +1,5 @@
+import pytest
+
 from custom_components.universal_smart_dimmer.domain import (
     ActionConfig,
     ButtonEventAdapter,
@@ -90,6 +92,14 @@ def test_validation_rejects_duplicate_button_ids():
         raise AssertionError("Duplicate button IDs must be rejected")
 
 
+def test_validation_rejects_duplicate_physical_button_sources():
+    data = create_circuit_config("Test", "switch.test", 2).to_dict()
+    data["buttons"][0]["source_id"] = "same"
+    data["buttons"][1]["source_id"] = "same"
+    with pytest.raises(ConfigValidationError, match="source IDs must be unique"):
+        validate_circuit_config(data)
+
+
 def test_validation_rejects_unknown_schema_version():
     circuit = create_circuit_config("Test", "switch.test", 2)
     data = circuit.to_dict()
@@ -140,6 +150,47 @@ def test_legacy_migration_rejects_unknown_fields():
         assert "unsupported fields" in str(err)
     else:
         raise AssertionError("Unknown legacy fields must not be silently dropped")
+
+
+def test_legacy_migration_preserves_dimming_profiles_and_button_sources():
+    legacy = {
+        "id": "legacy", "name": "Room", "switch_id": "switch.test",
+        "buttons": {
+            "A": {
+                "name": "Up", "source_id": "key_1", "available_events": ["hold", "after_hold"],
+                "dimming": {"profile_id": "room", "direction": "brighten"},
+                "event_actions": {"single_press": [{"service": "light.turn_on", "alias": "On"}]},
+            },
+            "B": {
+                "name": "Down", "source_id": "key_2",
+                "dimming": {"profile_id": "room", "direction": "dim"},
+            },
+        },
+        "dimming_profiles": {"room": {"entity_id": "light.room", "duration": 12}},
+    }
+    migrated = migrate_legacy_config(legacy)
+    assert migrated.buttons[0].source_id == "key_1"
+    assert migrated.buttons[0].available_events == (EventType.HOLD, EventType.AFTER_HOLD)
+    assert migrated.buttons[0].event_actions[EventType.SINGLE_PRESS][0].alias == "On"
+    assert migrated.resolve_dimming(migrated.buttons[0]).duration == 12
+    assert migrated.resolve_dimming(migrated.buttons[1]).direction == "dim"
+
+
+@pytest.mark.parametrize("overrides", [
+    {"buttons": {"A": {"unknown": "must not vanish"}, "B": {}}},
+    {"event_mappings": {"A": {"hold": []}, "C": {"hold": []}}},
+    {"event_mappings": {"A": {"hold": []}, "single_press": []}},
+    {"event_mappings": {"C__single_press": []}},
+    {"event_mappings": {"A": {"hold": [{"service": "light.turn_on", "extra": 1}]}}},
+    {"buttons": {"A": {"event_actions": {"hold": []}}, "B": {}}, "event_mappings": {"A": {"hold": []}}},
+    {"id": "first", "circuit_id": "different"},
+    {"id": ""},
+    {"buttons": {"A": {"name": ""}, "B": {}}},
+    {"event_mappings": {"single_press": [], "A__single_press": [{"service": "light.turn_on"}]}},
+])
+def test_legacy_migration_rejects_data_it_cannot_preserve(overrides):
+    with pytest.raises(ConfigValidationError):
+        migrate_legacy_config({"name": "Room", "switch_id": "switch.test", **overrides})
 
 
 def test_controller_reuses_hold_button_and_stops_only_matching_after_hold():

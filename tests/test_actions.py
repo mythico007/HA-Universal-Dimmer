@@ -177,6 +177,129 @@ def test_event_subscription_dispatch_and_unload_isolate_entries():
     asyncio.run(run())
 
 
+def test_four_buttons_route_all_six_events_independently():
+    async def run():
+        hass = FakeHass()
+        data = create_circuit_config("Room", "switch.test", 4, "four").to_dict()
+        data["execution_parameters"] = {"event_source": "generic", "event_types": ["test_event"]}
+        for number, button in enumerate(data["buttons"], 1):
+            button["source_id"] = f"key_{number}"
+            button["event_actions"] = {
+                event_type.value: [{"service": "test.run", "data": {"marker": f"{number}:{event_type.value}"}}]
+                for event_type in EventType
+            }
+        entry = SimpleNamespace(entry_id="four", data=data, options={})
+        await async_setup_entry(hass, entry)
+        expected = []
+        for number in range(1, 5):
+            for event_type in EventType:
+                marker = f"{number}:{event_type.value}"
+                await hass.bus.fire("test_event", {
+                    "device_id": "switch.test", "button_id": f"key_{number}", "event": event_type.value,
+                }, None)
+                await asyncio.sleep(0)
+                expected.append(marker)
+        assert [call[2]["marker"] for call in hass.services.calls] == expected
+        await async_unload_entry(hass, entry)
+
+    asyncio.run(run())
+
+
+def test_legacy_config_migrates_once_before_setup_and_reload():
+    async def run():
+        hass = FakeHass()
+        updates = []
+
+        def update_entry(entry, *, data, options):
+            updates.append((data, options))
+            entry.data = data
+            entry.options = options
+
+        hass.config_entries = SimpleNamespace(async_update_entry=update_entry)
+        legacy = {
+            "name": "Room", "switch_id": "switch.test",
+            "buttons": {"A": {"source_id": "source_1"}, "B": {}},
+            "event_mappings": {"A": {"single_press": [{"service": "light.turn_on"}]}},
+        }
+        entry = SimpleNamespace(entry_id="legacy", data=legacy, options={"circuit": dict(legacy), "other": 1})
+        await async_setup_entry(hass, entry)
+        first_id = entry.data["circuit_id"]
+        assert entry.options["circuit"]["circuit_id"] == first_id
+        assert entry.options["other"] == 1
+        assert entry.data["buttons"][0]["source_id"] == "source_1"
+        assert entry.data["buttons"][0]["event_actions"]["single_press"][0]["service"] == "light.turn_on"
+        assert len(updates) == 1
+        await async_unload_entry(hass, entry)
+        await async_setup_entry(hass, entry)
+        assert entry.data["circuit_id"] == first_id
+        assert len(updates) == 1
+        await async_unload_entry(hass, entry)
+
+    asyncio.run(run())
+
+
+def test_invalid_legacy_migration_does_not_update_entry():
+    async def run():
+        hass = FakeHass()
+        updates = []
+        hass.config_entries = SimpleNamespace(async_update_entry=lambda *args, **kwargs: updates.append(kwargs))
+        legacy = {
+            "name": "Room", "switch_id": "switch.test",
+            "buttons": {"A": {"unknown": "must survive"}, "B": {}},
+        }
+        entry = SimpleNamespace(entry_id="legacy", data=legacy, options={})
+        with pytest.raises(ConfigValidationError):
+            await async_setup_entry(hass, entry)
+        assert updates == []
+        assert entry.data is legacy
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("legacy_in_options", [False, True])
+def test_mixed_version_migration_preserves_existing_circuit_identity(legacy_in_options):
+    async def run():
+        hass = FakeHass()
+        updates = []
+
+        def update_entry(entry, *, data, options):
+            updates.append((data, options))
+            entry.data = data
+            entry.options = options
+
+        hass.config_entries = SimpleNamespace(async_update_entry=update_entry)
+        legacy = {"name": "Room", "switch_id": "switch.test", "buttons": ["A", "B"]}
+        current = create_circuit_config("Room", "switch.test", 2, "stable-id").to_dict()
+        entry = SimpleNamespace(
+            entry_id="legacy",
+            data=current if legacy_in_options else legacy,
+            options={"circuit": legacy if legacy_in_options else current},
+        )
+        await async_setup_entry(hass, entry)
+        assert entry.data["circuit_id"] == "stable-id"
+        assert entry.options["circuit"]["circuit_id"] == "stable-id"
+        assert len(updates) == 1
+        await async_unload_entry(hass, entry)
+
+    asyncio.run(run())
+
+
+def test_migration_rejects_mismatched_circuit_ids_without_update():
+    async def run():
+        hass = FakeHass()
+        updates = []
+        hass.config_entries = SimpleNamespace(async_update_entry=lambda *args, **kwargs: updates.append(kwargs))
+        data = create_circuit_config("Room", "switch.test", 2, "one").to_dict()
+        options = {"circuit": {"id": "two", "name": "Room", "switch_id": "switch.test"}}
+        entry = SimpleNamespace(entry_id="legacy", data=data, options=options)
+        with pytest.raises(ValueError, match="different circuit IDs"):
+            await async_setup_entry(hass, entry)
+        assert not updates
+        assert entry.options == options
+
+    asyncio.run(run())
+
+
 def test_release_action_is_not_blocked_and_unload_cancels_pending_actions():
     async def run():
         hass = FakeHass()

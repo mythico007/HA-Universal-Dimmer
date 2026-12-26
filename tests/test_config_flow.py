@@ -46,6 +46,7 @@ def options_flow(monkeypatch):
     vol.Required = Marker
     vol.Optional = Marker
     vol.In = lambda values: values
+    vol.Invalid = type("Invalid", (Exception,), {})
 
     homeassistant = types.ModuleType("homeassistant")
     config_entries = types.ModuleType("homeassistant.config_entries")
@@ -53,22 +54,56 @@ def options_flow(monkeypatch):
     config_entries.OptionsFlowWithReload = Flow
     config_entries.ConfigEntry = object
     homeassistant.config_entries = config_entries
+    core = types.ModuleType("homeassistant.core")
+    core.SupportsResponse = SimpleNamespace(ONLY="only")
+    core.ServiceCall = lambda domain, service, data: SimpleNamespace(
+        domain=domain, service=service, data=data
+    )
     data_entry_flow = types.ModuleType("homeassistant.data_entry_flow")
     data_entry_flow.FlowResult = dict
     helpers = types.ModuleType("homeassistant.helpers")
+    device_registry = types.ModuleType("homeassistant.helpers.device_registry")
+    device_registry.async_get = lambda hass: SimpleNamespace(
+        async_get=lambda device_id: object() if device_id == "device123" else None
+    )
+    helpers.device_registry = device_registry
+    entity_registry = types.ModuleType("homeassistant.helpers.entity_registry")
+    entity_registry.async_get = lambda hass: SimpleNamespace()
+    entity_registry.async_entries_for_device = lambda registry, device_id: []
+    helpers.entity_registry = entity_registry
     selector = types.ModuleType("homeassistant.helpers.selector")
     selector.TextSelector = lambda config: SimpleNamespace(kind="text", config=config)
     selector.SelectSelector = lambda config: SimpleNamespace(kind="select", config=config)
     selector.ActionSelector = lambda: SimpleNamespace(kind="action")
     selector.DeviceSelector = lambda: SimpleNamespace(kind="device")
+    selector.EntitySelector = lambda config: SimpleNamespace(kind="entity", config=config)
+    selector.NumberSelector = lambda config: SimpleNamespace(kind="number", config=config)
+    selector.ColorRGBSelector = lambda: SimpleNamespace(kind="color_rgb")
     helpers.selector = selector
+    service_helper = types.ModuleType("homeassistant.helpers.service")
+    def extract(hass, call, expand_group):
+        data = call.data
+        entities = data.get("entity_id", [])
+        if isinstance(entities, str):
+            entities = [entities]
+        missing = {
+            f"missing_{kind}": set(data.get(f"missing_{kind}", []))
+            for kind in ("devices", "areas", "floors", "labels")
+        }
+        return SimpleNamespace(referenced=set(entities), **missing)
+    service_helper.async_extract_referenced_entity_ids = extract
+    helpers.service = service_helper
     for name, module in {
         "voluptuous": vol,
         "homeassistant": homeassistant,
         "homeassistant.config_entries": config_entries,
+        "homeassistant.core": core,
         "homeassistant.data_entry_flow": data_entry_flow,
         "homeassistant.helpers": helpers,
+        "homeassistant.helpers.device_registry": device_registry,
+        "homeassistant.helpers.entity_registry": entity_registry,
         "homeassistant.helpers.selector": selector,
+        "homeassistant.helpers.service": service_helper,
     }.items():
         monkeypatch.setitem(sys.modules, name, module)
 
@@ -76,11 +111,15 @@ def options_flow(monkeypatch):
     monkeypatch.delitem(sys.modules, module_name, raising=False)
     module = importlib.import_module(module_name)
     flow = module.UniversalSmartDimmerOptionsFlow()
+    flow.hass = SimpleNamespace(states=SimpleNamespace(
+        get=lambda entity_id: object() if entity_id == "light.room" else None
+    ))
     flow.config_entry = SimpleNamespace(
         entry_id="test",
         data=create_circuit_config("Room", "switch.test", 2, "circuit").to_dict(),
         options={},
     )
+    flow.config_entry.data["active"] = False
     yield flow
     sys.modules.pop(module_name, None)
 
@@ -104,6 +143,7 @@ def test_setup_accepts_one_device_or_manual_identifier(options_flow, device_id, 
     async def run():
         module = sys.modules["custom_components.universal_smart_dimmer.config_flow"]
         flow = module.UniversalSmartDimmerConfigFlow()
+        flow.hass = options_flow.hass
         form = await flow.async_step_user()
         assert form["data_schema"]["device_id"].kind == "device"
         result = await flow.async_step_user({
@@ -114,7 +154,196 @@ def test_setup_accepts_one_device_or_manual_identifier(options_flow, device_id, 
             assert default_for(result["data_schema"], "name") == "Room"
             assert default_for(result["data_schema"], "switch_id") == switch_id
         else:
-            assert result["data"]["switch_id"] == expected
+            assert result["step_id"] == "source"
+            assert flow._draft["switch_id"] == expected
+
+    asyncio.run(run())
+
+
+def test_guided_setup_creates_reviewed_configuration_with_shared_editors(options_flow):
+    async def run():
+        module = sys.modules["custom_components.universal_smart_dimmer.config_flow"]
+        flow = module.UniversalSmartDimmerConfigFlow()
+        flow.hass = options_flow.hass
+        flow.hass.services = SimpleNamespace(async_services_for_domain=lambda domain: {
+            "turn_on": SimpleNamespace(schema=None, supports_response=None)
+        } if domain == "light" else {})
+        result = await flow.async_step_user({
+            "name": "Room", "switch_id": "switch.custom", "button_count": 2
+        })
+        assert result["step_id"] == "source"
+        result = await flow.async_step_source({"event_source": "generic", "event_types": ["remote_event"]})
+        assert result["step_id"] == "setup_buttons"
+        assert (await flow.async_step_button({"button": "button_1"}))["step_id"] == "button_source"
+        assert (await flow.async_step_button_source({"source_id": "left"}))["step_id"] == "setup_buttons"
+        await flow.async_step_setup_actions()
+        await flow.async_step_action({"button": "button_1", "event": "single_press"})
+        result = await flow.async_step_action_list({"actions": [{
+            "action": "light.turn_on", "target": {"entity_id": "light.room"},
+            "data": {"brightness": 120},
+        }]})
+        assert result["step_id"] == "setup_actions"
+        await flow.async_step_setup_dimming()
+        await flow.async_step_profile_create({"profile_id": "room"})
+        await flow.async_step_profile_mode({"color_mode": "brightness"})
+        result = await flow.async_step_profile_settings({
+            "entity_id": "light.room", "duration": 8, "min_brightness": 1,
+            "max_brightness": 255, "update_interval": 0.2, "max_hold_seconds": 30,
+        })
+        assert result["step_id"] == "setup_dimming"
+        assert (await flow.async_step_profile_assign({
+            "button": "button_1", "profile": "profile:room", "direction": "dim"
+        }))["step_id"] == "setup_dimming"
+        review = await flow.async_step_setup_review()
+        assert review["type"] == "menu"
+        assert "switch\\.custom" in review["description_placeholders"]["summary"]
+        assert "light\\.turn\\_on" in review["description_placeholders"]["summary"]
+        assert "profile\\_id" in review["description_placeholders"]["summary"]
+        result = await flow.async_step_setup_finish({"active": True})
+        assert result["type"] == "create_entry"
+        data = result["data"]
+        assert data["active"] is True
+        assert data["execution_parameters"]["event_types"] == ["remote_event"]
+        assert data["buttons"][0]["source_id"] == "left"
+        assert data["buttons"][0]["event_actions"]["single_press"][0]["service"] == "light.turn_on"
+        assert data["buttons"][0]["dimming"] == {"profile_id": "room", "direction": "dim"}
+        assert validate_circuit_config(data).resolve_dimming(validate_circuit_config(data).buttons[0]).entity_id == "light.room"
+        listeners = []
+        calls = []
+
+        class Bus:
+            def async_listen(self, event_type, callback):
+                assert event_type == "remote_event"
+                listeners.append(callback)
+                return lambda: listeners.remove(callback)
+
+        async def service_call(domain, service, service_data, **kwargs):
+            calls.append((domain, service, service_data, kwargs["target"]))
+
+        hass = SimpleNamespace(
+            data={}, bus=Bus(), async_create_task=asyncio.create_task,
+            services=SimpleNamespace(async_call=service_call),
+        )
+        entry = SimpleNamespace(entry_id="wizard", data=data, options={})
+        await async_setup_entry(hass, entry)
+        await listeners[0](SimpleNamespace(
+            data={"switch_id": "switch.custom", "button_id": "left", "event": "single_press"},
+            context=object(),
+        ))
+        await asyncio.sleep(0)
+        assert calls == [("light", "turn_on", {"brightness": 120}, {"entity_id": "light.room"})]
+        await async_unload_entry(hass, entry)
+        assert listeners == []
+
+    asyncio.run(run())
+
+
+def test_guided_setup_reports_invalid_references_and_keeps_draft_for_correction(options_flow):
+    async def run():
+        module = sys.modules["custom_components.universal_smart_dimmer.config_flow"]
+        flow = module.UniversalSmartDimmerConfigFlow()
+        flow.hass = options_flow.hass
+        flow.hass.services = SimpleNamespace(async_services_for_domain=lambda domain: {})
+        await flow.async_step_user({"name": "Room", "switch_id": "manual", "button_count": 2})
+        await flow.async_step_source({"event_source": "generic", "event_types": ["remote_event"]})
+        await flow.async_step_setup_actions()
+        await flow.async_step_action({"button": "button_1", "event": "single_press"})
+        await flow.async_step_action_list({"actions": [{"action": "light.turn_on"}]})
+        before = deepcopy(flow._draft)
+        result = await flow.async_step_setup_finish({"active": True})
+        assert result["errors"]["base"] == "activation_invalid"
+        assert "button\\_1" in result["description_placeholders"]["sources"]
+        assert "light\\.turn\\_on" in result["description_placeholders"]["services"]
+        assert flow._draft == before
+        assert (await flow.async_step_setup_finish({"active": True, "review_again": True}))["step_id"] == "setup_review"
+        await flow.async_step_setup_buttons()
+        await flow.async_step_button({"button": "button_1"})
+        await flow.async_step_button_source({"source_id": "left"})
+        flow.hass.services = SimpleNamespace(async_services_for_domain=lambda domain: {
+            "turn_on": SimpleNamespace(schema=None, supports_response=None)
+        })
+        result = await flow.async_step_setup_finish({"active": False})
+        assert result["type"] == "create_entry"
+        assert result["data"]["active"] is False
+        assert result["data"]["buttons"][0]["source_id"] == "left"
+
+    asyncio.run(run())
+
+
+def test_guided_setup_rejects_missing_selected_device_and_dimming_conflict(options_flow):
+    async def run():
+        module = sys.modules["custom_components.universal_smart_dimmer.config_flow"]
+        flow = module.UniversalSmartDimmerConfigFlow()
+        flow.hass = options_flow.hass
+        assert (await flow.async_step_user({
+            "name": "Room", "device_id": "missing", "button_count": 2
+        }))["errors"]["base"] == "unknown_device"
+        await flow.async_step_user({"name": "Room", "device_id": "device123", "button_count": 2})
+        await flow.async_step_source({"event_source": "generic", "event_types": ["remote_event"]})
+        await flow.async_step_setup_actions()
+        await flow.async_step_action({"button": "button_1", "event": "hold"})
+        await flow.async_step_action_list({"actions": [{"action": "light.turn_on"}]})
+        await flow.async_step_setup_dimming()
+        await flow.async_step_guided_dimming({"button": "button_1"})
+        await flow.async_step_guided_dimming_mode({"direction": "brighten", "color_mode": "brightness"})
+        before = deepcopy(flow._draft)
+        result = await flow.async_step_guided_dimming_settings({
+            "entity_id": "light.room", "duration": 8, "min_brightness": 1,
+            "max_brightness": 255, "update_interval": 0.2, "max_hold_seconds": 30,
+        })
+        assert result["errors"]["base"] == "invalid_dimming"
+        assert flow._draft == before
+
+    asyncio.run(run())
+
+
+def test_guided_setup_rechecks_device_and_edits_switch_without_losing_draft(options_flow, monkeypatch):
+    async def run():
+        module = sys.modules["custom_components.universal_smart_dimmer.config_flow"]
+        flow = module.UniversalSmartDimmerConfigFlow()
+        flow.hass = options_flow.hass
+        await flow.async_step_user({"name": "Room", "device_id": "device123", "button_count": 2})
+        await flow.async_step_source({"event_source": "generic", "event_types": ["remote_event"]})
+        await flow.async_step_button({"button": "button_1"})
+        await flow.async_step_button_source({"source_id": "left"})
+        circuit_id = flow._draft["circuit_id"]
+        monkeypatch.setattr(module.device_registry, "async_get", lambda hass: SimpleNamespace(
+            async_get=lambda device_id: None
+        ))
+        result = await flow.async_step_setup_finish({"active": True})
+        assert result["errors"]["base"] == "activation_invalid"
+        assert "device123" in result["description_placeholders"]["sources"]
+        result = await flow.async_step_setup_switch({
+            "name": "Renamed", "switch_id": "manual.switch",
+        })
+        assert result["step_id"] == "setup_review"
+        assert flow._draft["circuit_id"] == circuit_id
+        assert flow._draft["buttons"][0]["source_id"] == "left"
+        assert flow._draft["switch_id"] == "manual.switch"
+        assert (await flow.async_step_setup_finish({"active": False}))["data"]["name"] == "Renamed"
+
+    asyncio.run(run())
+
+
+def test_guided_setup_rechecks_unused_profile_light_before_saving(options_flow):
+    async def run():
+        module = sys.modules["custom_components.universal_smart_dimmer.config_flow"]
+        flow = module.UniversalSmartDimmerConfigFlow()
+        flow.hass = options_flow.hass
+        await flow.async_step_user({"name": "Room", "switch_id": "manual", "button_count": 1})
+        await flow.async_step_source({"event_source": "generic", "event_types": ["remote_event"]})
+        await flow.async_step_setup_dimming()
+        await flow.async_step_profile_create({"profile_id": "room"})
+        await flow.async_step_profile_mode({"color_mode": "brightness"})
+        await flow.async_step_profile_settings({
+            "entity_id": "light.room", "duration": 8, "min_brightness": 1,
+            "max_brightness": 255, "update_interval": 0.2, "max_hold_seconds": 30,
+        })
+        flow.hass.states = SimpleNamespace(get=lambda entity_id: None)
+        result = await flow.async_step_setup_finish({"active": False})
+        assert result["errors"]["base"] == "activation_invalid"
+        assert "room: light\\.room" in result["description_placeholders"]["lights"]
+        assert flow._draft["dimming_profiles"]["room"]["entity_id"] == "light.room"
 
     asyncio.run(run())
 
@@ -147,6 +376,309 @@ def test_source_and_button_assignment_validate_and_preserve_existing_options(opt
         await flow.async_step_button({"button": "button_1"})
         save(flow, await flow.async_step_button_source({"source_id": ""}))
         assert flow.config_entry.options["circuit"]["buttons"][0]["source_id"] is None
+
+    asyncio.run(run())
+
+
+def test_discovery_offers_live_registered_event_entities_for_explicit_mapping(options_flow, monkeypatch):
+    async def run():
+        flow = options_flow
+        registry = sys.modules["homeassistant.helpers.entity_registry"]
+        monkeypatch.setattr(registry, "async_entries_for_device", lambda registry, device_id: [
+            SimpleNamespace(entity_id="event.left", disabled_by=None),
+            SimpleNamespace(entity_id="event.other", disabled_by=None),
+            SimpleNamespace(entity_id="event.disabled", disabled_by="user"),
+            SimpleNamespace(entity_id="sensor.temperature", disabled_by=None),
+        ] if device_id == "device123" else [])
+        states = {
+            "event.left": SimpleNamespace(attributes={"event_types": ["single_press", "hold", "vendor_event"]}),
+            "event.other": SimpleNamespace(attributes={"event_types": ["vendor_event"]}),
+            "event.disabled": SimpleNamespace(attributes={"event_types": ["single_press"]}),
+        }
+        flow.hass.states.get = states.get
+        flow.config_entry.data["switch_id"] = "device123"
+        save(flow, await flow.async_step_source({"event_source": "event_entity", "event_types": []}))
+        assert flow.config_entry.options["circuit"]["execution_parameters"]["event_types"] == ["state_changed"]
+        form = await flow.async_step_button({"button": "button_1"})
+        assert form["data_schema"]["discovered_entity"].config["options"] == [
+            {"value": "event.left", "label": "event.left (single_press, hold, vendor_event)"},
+            {"value": "event.other", "label": "event.other (vendor_event)"},
+        ]
+        result = await flow.async_step_button_source({"discovered_entity": "event.missing", "source_id": ""})
+        assert result["errors"]["base"] == "invalid_input"
+        result = await flow.async_step_button_source({"source_id": "event.missing"})
+        assert result["errors"]["base"] == "unknown_event_entity"
+        mapping = await flow.async_step_button_source({"discovered_entity": "event.left", "source_id": ""})
+        assert mapping["step_id"] == "event_entity_mapping"
+        assert default_for(mapping["data_schema"], "event_1") == "single_press"
+        assert default_for(mapping["data_schema"], "event_2") == "hold"
+        assert default_for(mapping["data_schema"], "event_3") == "ignore"
+        save(flow, await flow.async_step_event_entity_mapping({
+            "event_1": "single_press", "event_2": "hold", "event_3": "ignore"
+        }))
+        button = flow.config_entry.options["circuit"]["buttons"][0]
+        assert button["source_id"] == "event.left"
+        assert button["available_events"] == ["single_press", "hold"]
+        assert flow.config_entry.options["circuit"]["execution_parameters"]["event_entity_mappings"] == {
+            "event.left": {"single_press": "single_press", "hold": "hold"}
+        }
+
+    asyncio.run(run())
+
+
+def test_vendor_event_mapping_is_explicit_and_preserves_unadvertised_mappings(options_flow, monkeypatch):
+    async def run():
+        flow = options_flow
+        registry = sys.modules["homeassistant.helpers.entity_registry"]
+        monkeypatch.setattr(registry, "async_entries_for_device", lambda registry, device_id: [
+            SimpleNamespace(entity_id="event.left", disabled_by=None)
+        ])
+        state = SimpleNamespace(attributes={"event_types": [
+            "multi_press_1", "multi_press_2", "multi_press_3", "long_press", "long_release"
+        ]})
+        flow.hass.states.get = lambda entity_id: state if entity_id == "event.left" else None
+        flow.config_entry.data["switch_id"] = "device123"
+        save(flow, await flow.async_step_source({"event_source": "event_entity"}))
+        await flow.async_step_button({"button": "button_1"})
+        mapping = await flow.async_step_button_source({"source_id": "event.left"})
+        assert all(default_for(mapping["data_schema"], f"event_{i}") == "ignore" for i in range(1, 6))
+        invalid = await flow.async_step_event_entity_mapping({"event_1": "single_press"})
+        assert invalid["errors"]["base"] == "invalid_event_mapping"
+        save(flow, await flow.async_step_event_entity_mapping({
+            "event_1": "single_press", "event_2": "ignore", "event_3": "ignore",
+            "event_4": "ignore", "event_5": "ignore",
+        }))
+        data = flow.config_entry.options["circuit"]
+        assert data["execution_parameters"]["event_entity_mappings"]["event.left"] == {
+            "multi_press_1": "single_press"
+        }
+        assert data["buttons"][0]["available_events"] == ["single_press"]
+        state.attributes["event_types"] = ["multi_press_2"]
+        await flow.async_step_button({"button": "button_1"})
+        mapping = await flow.async_step_button_source({"source_id": "event.left"})
+        assert "multi\\_press\\_1 (!)" in mapping["description_placeholders"]["summary"]
+        assert default_for(mapping["data_schema"], "event_2") == "single_press"
+        save(flow, await flow.async_step_event_entity_mapping({
+            "event_1": "ignore", "event_2": "single_press"
+        }))
+        assert flow.config_entry.options["circuit"]["execution_parameters"]["event_entity_mappings"]["event.left"] == {
+            "multi_press_1": "single_press"
+        }
+
+    asyncio.run(run())
+
+
+def test_mapping_rejects_reordered_advertised_events_during_edit(options_flow, monkeypatch):
+    async def run():
+        flow = options_flow
+        registry = sys.modules["homeassistant.helpers.entity_registry"]
+        monkeypatch.setattr(registry, "async_entries_for_device", lambda registry, device_id: [
+            SimpleNamespace(entity_id="event.left", disabled_by=None)
+        ])
+        state = SimpleNamespace(attributes={"event_types": ["first", "second"]})
+        flow.hass.states.get = lambda entity_id: state if entity_id == "event.left" else None
+        flow.config_entry.data["switch_id"] = "device123"
+        save(flow, await flow.async_step_source({"event_source": "event_entity"}))
+        before = deepcopy(flow.config_entry.options)
+        await flow.async_step_button({"button": "button_1"})
+        await flow.async_step_button_source({"source_id": "event.left"})
+        state.attributes["event_types"] = ["second", "first"]
+        form = await flow.async_step_event_entity_mapping({"event_1": "single_press", "event_2": "ignore"})
+        assert form["errors"]["base"] == "event_types_changed"
+        assert default_for(form["data_schema"], "event_1") == "ignore"
+        assert "- event_1: second" in form["description_placeholders"]["summary"]
+        assert flow.config_entry.options == before
+
+    asyncio.run(run())
+
+
+def test_active_edits_require_live_validation_but_can_be_saved_inactive(options_flow):
+    async def run():
+        flow = options_flow
+        flow.config_entry.data["active"] = True
+        data = flow.config_entry.data
+        data["execution_parameters"].update(event_source="generic", event_types=["test_event"])
+        data["buttons"][0]["source_id"] = "key_1"
+        flow.hass.services = SimpleNamespace(async_services_for_domain=lambda domain: {})
+        await flow.async_step_action({"button": "button_1", "event": "single_press"})
+        form = await flow.async_step_action_list({"actions": [{"action": "missing.run"}]})
+        assert form["step_id"] == "save_inactive"
+        assert "missing\\.run" in form["description_placeholders"]["services"]
+        assert flow.config_entry.options == {}
+        saved = await flow.async_step_save_inactive({"save_inactive": True})
+        save(flow, saved)
+        assert flow.config_entry.options["circuit"]["active"] is False
+        assert flow.config_entry.options["circuit"]["buttons"][0]["event_actions"]["single_press"][0]["service"] == "missing.run"
+        result = await flow.async_step_activation({"active": True})
+        assert result["errors"]["base"] == "activation_invalid"
+
+    asyncio.run(run())
+
+
+def test_active_matrix_save_checks_references_without_losing_existing_data(options_flow):
+    from custom_components.universal_smart_dimmer.matrix import MatrixError, save_assignment
+
+    flow = options_flow
+    entry = flow.config_entry
+    entry.domain = "universal_smart_dimmer"
+    entry.disabled_by = None
+    entry.data["active"] = True
+    entry.data["buttons"][0]["source_id"] = "key_1"
+    entry.data["execution_parameters"].update(event_source="generic", event_types=["test_event"])
+    entry.options = {"untouched": True}
+    flow.hass.services = SimpleNamespace(async_services_for_domain=lambda domain: {})
+    flow.hass.config_entries = SimpleNamespace(async_get_entry=lambda entry_id: entry)
+    with pytest.raises(MatrixError, match="invalid_references"):
+        save_assignment(flow.hass, "test", "button_1", "single_press", [], [{"action": "missing.run"}])
+    assert entry.options == {"untouched": True}
+    assert entry.data["buttons"][0]["event_actions"] == {}
+    flow.hass.services.async_services_for_domain = lambda domain: {
+        "run": SimpleNamespace(schema=None, supports_response=None)
+    }
+    reloads = []
+    def update(candidate, *, options):
+        candidate.options = options
+        return True
+    flow.hass.config_entries.async_update_entry = update
+    flow.hass.config_entries.async_schedule_reload = reloads.append
+    save_assignment(flow.hass, "test", "button_1", "single_press", [], [{"action": "missing.run"}])
+    assert entry.options["untouched"] is True
+    assert entry.options["circuit"]["buttons"][0]["event_actions"]["single_press"] == [{"service": "missing.run"}]
+    assert reloads == ["test"]
+
+
+def test_activation_rejects_enabled_unsupported_legacy_fields(options_flow):
+    async def run():
+        flow = options_flow
+        flow.config_entry.data["buttons"][0]["source_id"] = "key_1"
+        flow.config_entry.data["execution_parameters"].update(event_source="generic", event_types=["test_event"])
+        flow.config_entry.data["buttons"][0]["event_actions"]["single_press"] = [
+            {"service": "light.turn_on", "unsupported": "preserve"}
+        ]
+        result = await flow.async_step_activation({"active": True})
+        assert result["errors"]["base"] == "activation_invalid"
+        assert "light\\.turn\\_on" in result["description_placeholders"]["data"]
+        assert flow.config_entry.data["buttons"][0]["event_actions"]["single_press"][0]["unsupported"] == "preserve"
+
+    asyncio.run(run())
+
+
+def test_activation_rechecks_discovered_entity_capabilities(options_flow, monkeypatch):
+    async def run():
+        flow = options_flow
+        registry = sys.modules["homeassistant.helpers.entity_registry"]
+        monkeypatch.setattr(registry, "async_entries_for_device", lambda registry, device_id: [
+            SimpleNamespace(entity_id="event.left", disabled_by=None)
+        ])
+        state = SimpleNamespace(attributes={"event_types": ["single_press"]})
+        flow.hass.states.get = lambda entity_id: state if entity_id == "event.left" else None
+        flow.hass.services = SimpleNamespace(async_services_for_domain=lambda domain: {
+            "run": SimpleNamespace(schema=None, supports_response=None)
+        })
+        data = flow.config_entry.data
+        data["switch_id"] = "device123"
+        data["execution_parameters"].update(event_source="event_entity", event_types=["state_changed"])
+        data["buttons"][0]["source_id"] = "event.left"
+        data["buttons"][0]["event_actions"]["single_press"] = [{"service": "test.run"}]
+        save(flow, await flow.async_step_activation({"active": True}))
+        state.attributes["event_types"] = ["hold"]
+        result = await flow.async_step_activation({"active": True})
+        assert result["errors"]["base"] == "activation_invalid"
+        assert "event\\.left" in result["description_placeholders"]["sources"]
+        assert flow.config_entry.options["circuit"]["active"] is True
+
+    asyncio.run(run())
+
+
+def test_explicit_vendor_mapping_runs_after_setup_and_rejects_stale_capabilities(options_flow, monkeypatch):
+    async def run():
+        flow = options_flow
+        registry = sys.modules["homeassistant.helpers.entity_registry"]
+        monkeypatch.setattr(registry, "async_entries_for_device", lambda registry, device_id: [
+            SimpleNamespace(entity_id="event.left", disabled_by=None)
+        ])
+        state = SimpleNamespace(attributes={"event_types": ["multi_press_1", "long_press"]})
+        flow.hass.states.get = lambda entity_id: state if entity_id == "event.left" else None
+        flow.hass.services = SimpleNamespace(async_services_for_domain=lambda domain: {
+            "run": SimpleNamespace(schema=None, supports_response=None)
+        })
+        data = flow.config_entry.data
+        data["switch_id"] = "device123"
+        data["execution_parameters"].update(
+            event_source="event_entity", event_types=["state_changed"],
+            event_entity_mappings={"event.left": {"multi_press_1": "single_press"}},
+        )
+        data["buttons"][0]["source_id"] = "event.left"
+        data["buttons"][0]["available_events"] = ["single_press"]
+        data["buttons"][0]["event_actions"]["single_press"] = [{"service": "test.run"}]
+        save(flow, await flow.async_step_activation({"active": True}))
+        listeners = []
+        calls = []
+
+        async def service_call(domain, service, service_data, **kwargs):
+            calls.append((domain, service))
+
+        hass = SimpleNamespace(
+            data={},
+            bus=SimpleNamespace(async_listen=lambda event_type, callback: (
+                listeners.append(callback) or (lambda: listeners.remove(callback))
+            )),
+            services=SimpleNamespace(async_call=service_call),
+            async_create_task=asyncio.create_task,
+        )
+        await async_setup_entry(hass, flow.config_entry)
+        old = SimpleNamespace(state="unknown", attributes={})
+        new = SimpleNamespace(state="2026-01-01T00:00:00+00:00",
+                              attributes={"event_type": "multi_press_1"})
+        await listeners[0](SimpleNamespace(
+            data={"entity_id": "event.left", "old_state": old, "new_state": new}, context=object()
+        ))
+        await asyncio.sleep(0)
+        assert calls == [("test", "run")]
+        new.attributes["event_type"] = "long_press"
+        await listeners[0](SimpleNamespace(
+            data={"entity_id": "event.left", "old_state": old, "new_state": new}, context=object()
+        ))
+        await asyncio.sleep(0)
+        assert calls == [("test", "run")]
+        await async_unload_entry(hass, flow.config_entry)
+        state.attributes["event_types"] = ["long_press"]
+        result = await flow.async_step_activation({"active": True})
+        assert result["errors"]["base"] == "activation_invalid"
+        assert "event\\.left" in result["description_placeholders"]["sources"]
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("mapping", [
+    {"multi_press_1": "unknown"}, {"multi_press_1": None}, ["multi_press_1"]
+])
+def test_activation_rejects_malformed_event_mapping_without_overwriting(options_flow, monkeypatch, mapping):
+    async def run():
+        flow = options_flow
+        registry = sys.modules["homeassistant.helpers.entity_registry"]
+        monkeypatch.setattr(registry, "async_entries_for_device", lambda registry, device_id: [
+            SimpleNamespace(entity_id="event.left", disabled_by=None)
+        ])
+        flow.hass.states.get = lambda entity_id: SimpleNamespace(
+            attributes={"event_types": ["multi_press_1"]}
+        ) if entity_id == "event.left" else None
+        flow.hass.services = SimpleNamespace(async_services_for_domain=lambda domain: {
+            "run": SimpleNamespace(schema=None, supports_response=None)
+        })
+        data = flow.config_entry.data
+        data["switch_id"] = "device123"
+        data["execution_parameters"].update(
+            event_source="event_entity", event_types=["state_changed"],
+            event_entity_mappings={"event.left": mapping},
+        )
+        data["buttons"][0]["source_id"] = "event.left"
+        data["buttons"][0]["event_actions"]["single_press"] = [{"service": "test.run"}]
+        before = deepcopy(data)
+        result = await flow.async_step_activation({"active": True})
+        assert result["errors"]["base"] == "activation_invalid"
+        assert "event\\.left" in result["description_placeholders"]["sources"]
+        assert flow.config_entry.data == before
 
     asyncio.run(run())
 
@@ -273,6 +805,185 @@ def test_action_editor_preserves_other_assignments_and_supports_clear(options_fl
     asyncio.run(run())
 
 
+def test_overview_lists_all_button_events_and_opens_selected_assignment(options_flow):
+    async def run():
+        flow = options_flow
+        flow.config_entry.data = create_circuit_config("Room", "switch.test", 4, "circuit").to_dict()
+        flow.config_entry.data["buttons"][2]["name"] = "Room | <test>"
+        flow.config_entry.data["buttons"][2]["event_actions"]["double_press"] = [
+            {"service": "scene.turn_on", "alias": "Evening | movie"}
+        ]
+        form = await flow.async_step_overview()
+        options = form["data_schema"]["assignment"].config["options"]
+        assert len(options) == 24
+        assert any("Evening" in option["label"] for option in options)
+        rows = form["description_placeholders"]["summary"].splitlines()
+        assert len(rows) == 4
+        assert "Room \\| \\<test\\>" in rows[2]
+        assert "Evening \\| movie" in rows[2]
+        form = await flow.async_step_overview({"assignment": "2:double_press"})
+        assert default_for(form["data_schema"], "actions")[0]["action"] == "scene.turn_on"
+        assert flow._button_id == "button_3"
+
+    asyncio.run(run())
+
+
+def test_activation_changes_only_active_flag(options_flow):
+    async def run():
+        flow = options_flow
+        flow.config_entry.data["active"] = True
+        original = deepcopy(flow.config_entry.data)
+        save(flow, await flow.async_step_activation({"active": False}))
+        data = flow.config_entry.options["circuit"]
+        assert data == {**original, "active": False}
+        save(flow, await flow.async_step_activation({"active": True}))
+        assert flow.config_entry.options["circuit"] == original
+
+    asyncio.run(run())
+
+
+def test_activation_validates_live_references_and_preserves_configuration(options_flow):
+    async def run():
+        flow = options_flow
+        data = flow.config_entry.data
+        data["active"] = False
+        data["buttons"][0]["dimming"] = {"entity_id": "light.missing", "direction": "brighten"}
+        data["buttons"][1]["event_actions"] = {"single_press": [
+            {"service": "missing.run"},
+            {"service": "light.turn_on", "target": {
+                "entity_id": ["light.room", "light.gone"], "missing_devices": ["gone_device"]
+            }},
+            {"service": "missing.disabled", "enabled": False},
+        ]}
+        calls = []
+        flow.hass.services = SimpleNamespace(
+            async_services_for_domain=lambda domain: {
+                "turn_on": SimpleNamespace(schema=None, supports_response=None)
+            } if domain == "light" else {},
+            async_call=lambda *args, **kwargs: calls.append((args, kwargs)),
+        )
+        before = deepcopy(data)
+        result = await flow.async_step_activation({"active": True})
+        assert result["errors"]["base"] == "activation_invalid"
+        assert "light\\.missing" in result["description_placeholders"]["lights"]
+        assert "missing\\.run" in result["description_placeholders"]["services"]
+        assert "disabled" not in result["description_placeholders"]["services"]
+        assert "light\\.gone" in result["description_placeholders"]["targets"]
+        assert "gone\\_device" in result["description_placeholders"]["targets"]
+        assert data == before
+        assert flow.config_entry.options == {}
+        assert calls == []
+        save(flow, await flow.async_step_activation({"active": False}))
+        assert flow.config_entry.options["circuit"]["active"] is False
+
+    asyncio.run(run())
+
+
+def test_activation_checks_service_schema_response_and_target_merge(options_flow):
+    async def run():
+        flow = options_flow
+        module = sys.modules["custom_components.universal_smart_dimmer.config_flow"]
+        data = flow.config_entry.data
+        data["active"] = False
+        data["buttons"][0]["source_id"] = "key_1"
+        data["execution_parameters"].update(event_source="generic", event_types=["test_event"])
+        data["buttons"][0]["event_actions"] = {"single_press": [
+            {"service": "light.turn_on", "data": {"entity_id": "light.gone", "brightness": 500},
+             "target": {"entity_id": "light.room"}},
+            {"service": "test.response"},
+        ]}
+        def schema(values):
+            assert values["entity_id"] == "light.room"
+            if values["brightness"] > 255:
+                raise module.vol.Invalid("brightness")
+            return values
+        handlers = {
+            "light": {"turn_on": SimpleNamespace(schema=schema, supports_response=None)},
+            "test": {"response": SimpleNamespace(schema=None, supports_response=module.SupportsResponse.ONLY)},
+        }
+        flow.hass.services = SimpleNamespace(async_services_for_domain=lambda domain: handlers.get(domain, {}))
+        before = deepcopy(data)
+        result = await flow.async_step_activation({"active": True})
+        assert result["errors"]["base"] == "activation_invalid"
+        assert "light\\.turn\\_on" in result["description_placeholders"]["data"]
+        assert "test\\.response" in result["description_placeholders"]["data"]
+        assert data == before
+        data["buttons"][0]["event_actions"]["single_press"][0]["data"]["brightness"] = 100
+        data["buttons"][0]["event_actions"]["single_press"][1]["enabled"] = False
+        save(flow, await flow.async_step_activation({"active": True}))
+        assert flow.config_entry.options["circuit"]["active"] is True
+        assert data["buttons"][0]["event_actions"]["single_press"][0]["data"]["entity_id"] == "light.gone"
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("target,data", [
+    ({"entity_id": [{"invalid": "target"}]}, {}),
+    ({}, {"message": "{{ unsupported_template }}"}),
+])
+def test_activation_rejects_malformed_or_legacy_templated_actions(options_flow, target, data):
+    async def run():
+        flow = options_flow
+        flow.config_entry.data["active"] = False
+        flow.config_entry.data["buttons"][0]["event_actions"] = {
+            "single_press": [{"service": "test.run", "target": target, "data": data}]
+        }
+        flow.hass.services = SimpleNamespace(async_services_for_domain=lambda domain: {
+            "run": SimpleNamespace(schema=None, supports_response=None)
+        })
+        result = await flow.async_step_activation({"active": True})
+        assert result["errors"]["base"] == "activation_invalid"
+        assert "test\\.run" in result["description_placeholders"]["data"]
+        assert flow.config_entry.options == {}
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_action_test_runs_draft_without_saving_and_reports_result(options_flow, fail):
+    async def run():
+        flow = options_flow
+        calls = []
+
+        class Services:
+            async def async_call(self, domain, service, data, **kwargs):
+                calls.append((domain, service))
+                if fail:
+                    raise ValueError("service failed")
+
+        flow.hass.services = Services()
+        await flow.async_step_action({"button": "button_1", "event": "single_press"})
+        actions = [{"action": "light.turn_on", "target": {"entity_id": "light.room"}}]
+        result = await flow.async_step_action_list({"actions": actions, "test_only": True})
+        assert calls == [("light", "turn_on")]
+        assert flow.config_entry.options == {}
+        if fail:
+            assert result["errors"]["base"] == "action_test_failed"
+            assert default_for(result["data_schema"], "actions") == actions
+        else:
+            assert result["step_id"] == "action_test_success"
+            editor = await flow.async_step_action_test_success({})
+            assert default_for(editor["data_schema"], "actions") == actions
+            assert flow.config_entry.options == {}
+
+    asyncio.run(run())
+
+
+def test_action_test_does_not_run_empty_or_invalid_actions(options_flow):
+    async def run():
+        flow = options_flow
+        await flow.async_step_action({"button": "button_1", "event": "single_press"})
+        assert (await flow.async_step_action_list({
+            "actions": [], "test_only": True,
+        }))["errors"]["base"] == "action_test_empty"
+        assert (await flow.async_step_action_list({
+            "actions": [{"delay": 1}], "test_only": True,
+        }))["errors"]["base"] == "invalid_actions"
+        assert flow.config_entry.options == {}
+
+    asyncio.run(run())
+
+
 def test_dimming_editor_validates_conflicts_and_preserves_other_assignments(options_flow):
     async def run():
         flow = options_flow
@@ -299,6 +1010,161 @@ def test_dimming_editor_validates_conflicts_and_preserves_other_assignments(opti
         await flow.async_step_dimming({"button": "button_1"})
         save(flow, await flow.async_step_dimming_settings({"settings": "null"}))
         assert flow.config_entry.options["circuit"]["buttons"][0]["dimming"] is None
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("color_mode,color_settings", [
+    ("brightness", {}),
+    ("color_temp", {"start_kelvin": 2700.0, "end_kelvin": 6500.0}),
+    ("rgb", {"start_rgb": [0, 0, 255], "end_rgb": [255, 0, 0]}),
+])
+def test_guided_dimming_configures_direct_assignment(options_flow, color_mode, color_settings):
+    async def run():
+        flow = options_flow
+        await flow.async_step_guided_dimming({"button": "button_1"})
+        form = await flow.async_step_guided_dimming_mode({"direction": "dim", "color_mode": color_mode})
+        assert form["data_schema"]["entity_id"].config == {"domain": "light"}
+        values = {
+            "entity_id": "light.room", "duration": 8.0, "min_brightness": 10.0,
+            "max_brightness": 230.0, "update_interval": 0.2, "max_hold_seconds": 30.0,
+            **color_settings,
+        }
+        save(flow, await flow.async_step_guided_dimming_settings(values))
+        stored = flow.config_entry.options["circuit"]["buttons"][0]["dimming"]
+        assert stored["direction"] == "dim"
+        assert stored["color_mode"] == color_mode
+        assert stored["min_brightness"] == 10 and type(stored["min_brightness"]) is int
+        assert flow.config_entry.options["circuit"]["buttons"][1]["dimming"] is None
+        assert validate_circuit_config(flow.config_entry.options["circuit"]).buttons[0].dimming is not None
+
+    asyncio.run(run())
+
+
+def test_guided_dimming_rejects_missing_light_invalid_limits_and_hold_conflict(options_flow):
+    async def run():
+        flow = options_flow
+        await flow.async_step_guided_dimming({"button": "button_1"})
+        await flow.async_step_guided_dimming_mode({"direction": "brighten", "color_mode": "brightness"})
+        values = {
+            "entity_id": "light.missing", "duration": 10, "min_brightness": 1,
+            "max_brightness": 255, "update_interval": 0.2, "max_hold_seconds": 30,
+        }
+        assert (await flow.async_step_guided_dimming_settings(values))["errors"]["base"] == "unknown_light"
+        assert (await flow.async_step_guided_dimming_settings({
+            **values, "entity_id": "light.room", "min_brightness": 50.5,
+        }))["errors"]["base"] == "invalid_dimming"
+        await flow.async_step_action({"button": "button_1", "event": "hold"})
+        save(flow, await flow.async_step_action_list({"actions": [{"action": "light.turn_on"}]}))
+        before = deepcopy(flow.config_entry.options)
+        assert (await flow.async_step_guided_dimming_settings({
+            **values, "entity_id": "light.room",
+        }))["errors"]["base"] == "invalid_dimming"
+        assert flow.config_entry.options == before
+
+    asyncio.run(run())
+
+
+def test_guided_dimming_replaces_only_the_selected_profile_assignment(options_flow):
+    async def run():
+        flow = options_flow
+        data = flow.config_entry.data
+        data["dimming_profiles"] = {"room": {"entity_id": "light.room"}}
+        data["buttons"][0]["dimming"] = {"profile_id": "room", "direction": "brighten"}
+        data["buttons"][1]["dimming"] = {"profile_id": "room", "direction": "dim"}
+        await flow.async_step_guided_dimming({"button": "button_1"})
+        await flow.async_step_guided_dimming_mode({"direction": "brighten", "color_mode": "brightness"})
+        save(flow, await flow.async_step_guided_dimming_settings({
+            "entity_id": "light.room", "duration": 10, "min_brightness": 1,
+            "max_brightness": 255, "update_interval": 0.2, "max_hold_seconds": 30,
+        }))
+        stored = flow.config_entry.options["circuit"]
+        assert stored["buttons"][0]["dimming"]["entity_id"] == "light.room"
+        assert stored["buttons"][1]["dimming"] == {"profile_id": "room", "direction": "dim"}
+        assert stored["dimming_profiles"] == {"room": {"entity_id": "light.room"}}
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("color_mode,endpoints", [
+    ("brightness", {}),
+    ("color_temp", {"start_kelvin": 2700.0, "end_kelvin": 6500.0}),
+    ("rgb", {"start_rgb": [0, 0, 255], "end_rgb": [255, 0, 0]}),
+])
+def test_visual_profile_create_assign_edit_and_guarded_delete(options_flow, color_mode, endpoints):
+    async def run():
+        flow = options_flow
+        form = await flow.async_step_profile_create({"profile_id": "room"})
+        assert form["step_id"] == "profile_mode"
+        form = await flow.async_step_profile_mode({"color_mode": color_mode})
+        assert form["data_schema"]["entity_id"].kind == "entity"
+        values = {
+            "entity_id": "light.room", "duration": 8, "min_brightness": 1.0,
+            "max_brightness": 255.0, "update_interval": 0.2, "max_hold_seconds": 30, **endpoints,
+        }
+        save(flow, await flow.async_step_profile_settings(values))
+        assert flow.config_entry.options["circuit"]["dimming_profiles"]["room"]["color_mode"] == color_mode
+        for button, direction in (("button_1", "brighten"), ("button_2", "dim")):
+            save(flow, await flow.async_step_profile_assign({
+                "button": button, "profile": "profile:room", "direction": direction,
+            }))
+        result = await flow.async_step_profile_delete({"profile_id": "room"})
+        assert result["errors"]["base"] == "profile_in_use"
+        await flow.async_step_profile_edit({"profile_id": "room"})
+        await flow.async_step_profile_mode({"color_mode": color_mode})
+        save(flow, await flow.async_step_profile_settings({**values, "duration": 20}))
+        circuit = validate_circuit_config(flow.config_entry.options["circuit"])
+        assert circuit.resolve_dimming(circuit.buttons[0]).duration == 20
+        assert circuit.resolve_dimming(circuit.buttons[1]).direction == "dim"
+        for button in ("button_1", "button_2"):
+            save(flow, await flow.async_step_profile_assign({"button": button, "profile": "remove"}))
+        save(flow, await flow.async_step_profile_delete({"profile_id": "room"}))
+        assert flow.config_entry.options["circuit"]["dimming_profiles"] == {}
+
+    asyncio.run(run())
+
+
+def test_visual_profile_rejects_invalid_input_without_overwriting_other_profiles(options_flow):
+    async def run():
+        flow = options_flow
+        flow.config_entry.data["dimming_profiles"] = {"saved": {"entity_id": "light.room"}}
+        assert (await flow.async_step_profile_create({"profile_id": "saved"}))["errors"]["base"] == "duplicate_profile"
+        assert (await flow.async_step_profile_create({"profile_id": "not valid"}))["errors"]["base"] == "invalid_profile_id"
+        await flow.async_step_profile_create({"profile_id": "new"})
+        await flow.async_step_profile_mode({"color_mode": "brightness"})
+        values = {
+            "entity_id": "light.missing", "duration": 8, "min_brightness": 1,
+            "max_brightness": 255, "update_interval": 0.2, "max_hold_seconds": 30,
+        }
+        assert (await flow.async_step_profile_settings(values))["errors"]["base"] == "unknown_light"
+        assert (await flow.async_step_profile_settings({
+            **values, "entity_id": "light.room", "min_brightness": 30.5,
+        }))["errors"]["base"] == "invalid_profiles"
+        assert flow.config_entry.options == {}
+        assert flow.config_entry.data["dimming_profiles"] == {"saved": {"entity_id": "light.room"}}
+
+    asyncio.run(run())
+
+
+def test_visual_profile_guards_references_and_hold_conflicts(options_flow):
+    async def run():
+        flow = options_flow
+        data = flow.config_entry.data
+        data["dimming_profiles"] = {"room": {"entity_id": "light.room"}}
+        data["dimmer_profile_refs"] = ["room"]
+        data["buttons"][0]["event_actions"] = {"hold": [{"service": "light.turn_on"}]}
+        before = deepcopy(data)
+        assert (await flow.async_step_profile_delete({"profile_id": "room"}))["errors"]["base"] == "profile_in_use"
+        assert (await flow.async_step_profile_assign({
+            "button": "button_1", "profile": "profile:room", "direction": "dim"
+        }))["errors"]["base"] == "invalid_dimming"
+        assert data == before
+        assert flow.config_entry.options == {}
+        form = await flow.async_step_profile_assign()
+        assert form["data_schema"]["profile"].config["translation_key"] == "profile_assignment"
+        data["dimmer_profile_refs"] = []
+        save(flow, await flow.async_step_profile_delete({"profile_id": "room"}))
+        assert (await flow.async_step_profile_edit())["step_id"] == "profile_empty"
 
     asyncio.run(run())
 
@@ -344,6 +1210,11 @@ def test_saved_options_route_events_after_entry_reload(options_flow):
             {"action": "switch.toggle", "enabled": False},
             {"action": "scene.turn_on", "target": {"entity_id": "scene.relax"}},
         ]}))
+        flow.hass.states.get = lambda entity_id: object() if entity_id in ("light.room", "scene.relax") else None
+        flow.hass.services = SimpleNamespace(async_services_for_domain=lambda domain: {
+            "turn_on": SimpleNamespace(schema=None, supports_response=None)
+        })
+        save(flow, await flow.async_step_activation({"active": True}))
 
         calls = []
         listeners = []

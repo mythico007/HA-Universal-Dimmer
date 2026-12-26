@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Matrix browser tests</title></head>
+<body>
+<pre id="result">RUNNING</pre>
+<script src="../../custom_components/universal_smart_dimmer/matrix.js"></script>
+<script>
+  const result = document.getElementById("result");
+  const assert = (condition, message) => { if (!condition) throw new Error(message); };
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const input = (element, value) => {
+    element.value = value;
+    element.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  const original = {
+    service: "light.turn_on", target: { entity_id: "light.room", area_id: "office" },
+    data: { brightness: 30 }, metadata: { kept: true },
+  };
+  let entries = [{
+    entry_id: "entry", title: "Room", disabled: false,
+    buttons: [
+      { button_id: "button_1", name: "<img src=x>", available_events: [], dimming: null,
+        event_actions: { single_press: [original] }, _unsupported_events: [] },
+      { button_id: "button_2", name: "Right", available_events: [], dimming: null,
+        event_actions: {}, _unsupported_events: [] },
+    ],
+  }];
+  const requests = [];
+  let conflict = false;
+  const hass = {
+    language: "de",
+    services: { light: { turn_on: {}, turn_off: {} } },
+    async callWS(message) {
+      requests.push(structuredClone(message));
+      if (message.type.endsWith("/list")) return structuredClone(entries);
+      if (conflict) throw { code: "conflict" };
+      entries[0].buttons[0].event_actions.single_press = structuredClone(message.actions);
+    },
+  };
+
+  async function run() {
+    const panel = document.createElement("universal-smart-dimmer-matrix");
+    document.body.append(panel);
+    panel.hass = hass;
+    await flush();
+    const root = panel.shadowRoot;
+    assert(root.querySelector("h1").textContent === "Tastenbelegung", "German localization");
+    assert(root.querySelectorAll("tbody td button").length === 12, "matrix dimensions");
+    assert(!root.querySelector("img"), "button names must not inject HTML");
+    let first = root.querySelector("tbody td button");
+    assert(first.getAttribute("aria-label").includes("Einfach drücken"), "accessible cell name");
+    first.focus();
+    assert(root.activeElement === first, "matrix cell keyboard focus");
+    first.click();
+    assert(root.activeElement.id === "editor-heading", "editor receives focus");
+    assert(root.textContent.includes("Diensteditor"), "fresh-page fallback");
+    let data = root.querySelector("textarea");
+    input(data, "{");
+    root.querySelector("#save").click();
+    assert(root.querySelector("[role=alert]").textContent.includes("JSON"), "invalid JSON visible");
+    data = root.querySelector("textarea");
+    input(data, '{"brightness":90}');
+    root.querySelector("#add-action").click();
+    const rows = root.querySelectorAll("fieldset");
+    assert(rows.length === 2, "add action");
+    input(rows[1].querySelector("input"), "light.turn_off");
+    rows[1].querySelector(".controls button").click();
+    root.querySelector("#save").click();
+    await flush();
+    const save = requests.find((request) => request.type.endsWith("/save"));
+    assert(save.actions.length === 2 && save.actions[0].service === "light.turn_off", "ordered actions");
+    assert(save.actions[1].data.brightness === 90, "service data edited");
+    assert(save.actions[1].target.entity_id === "light.room" && save.actions[1].target.area_id === "office",
+      "entity and advanced target preserved");
+    assert(save.actions[1].metadata.kept === true, "metadata preserved");
+    assert(save.expected_actions[0].data.brightness === 30, "optimistic concurrency token");
+    assert(root.textContent.includes("Gespeichert"), "save feedback");
+
+    root.querySelector("tbody td button").click();
+    panel.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, composed: true }));
+    assert(!root.querySelector("#editor-heading"), "Escape cancels editing");
+    assert(root.activeElement.id === "matrix", "focus returns to matrix");
+
+    conflict = true;
+    root.querySelector("tbody td button").click();
+    root.querySelector("#save").click();
+    await flush();
+    assert(root.querySelector("[role=alert]").textContent.includes("zwischenzeitlich"), "conflict is visible");
+    assert([...root.querySelectorAll("button")].some((button) => button.textContent.includes("verwerfen")),
+      "conflict offers explicit discard and reload");
+    root.querySelector('button[aria-label="Abbrechen"]').click();
+
+    class FakeSelector extends HTMLElement {}
+    customElements.define("ha-selector", FakeSelector);
+    conflict = false;
+    root.querySelector("tbody td button").click();
+    const native = root.querySelector("ha-selector");
+    assert(native && native.selector.action && Array.isArray(native.value), "native action selector reused");
+    native.dispatchEvent(new CustomEvent("value-changed", {
+      detail: { value: [{ action: "light.turn_off", data: {} }] }, bubbles: true,
+    }));
+    root.querySelector("#save").click();
+    await flush();
+    assert(requests.filter((request) => request.type.endsWith("/save")).at(-1).actions[0].action === "light.turn_off",
+      "native editor changes reach backend");
+    result.textContent = "PASS";
+  }
+  run().catch((error) => { result.textContent = `FAIL: ${error.stack || error}`; });
+</script>
+</body>
+</html>

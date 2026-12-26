@@ -251,3 +251,127 @@ def test_real_event_pipeline_starts_stops_and_unloads_dimming():
         assert not hass.bus.listeners["test_event"]
 
     asyncio.run(run())
+
+
+def test_event_entity_vendor_mapping_drives_hold_dimming_and_release():
+    async def run():
+        hass = FakeHass()
+        settings = config(
+            direction="dim", duration=10, update_interval=0.1, max_hold_seconds=3,
+        )
+        hass.data = {}
+        data = create_circuit_config("Room", "device123", 1, "id").to_dict()
+        data["active"] = True
+        data["execution_parameters"] = {
+            "event_source": "event_entity",
+            "event_types": ["state_changed"],
+            "event_entity_mappings": {
+                "event.left": {
+                    "long_press": EventType.HOLD.value,
+                    "long_release": EventType.AFTER_HOLD.value,
+                }
+            },
+        }
+        data["buttons"][0]["source_id"] = "event.left"
+        data["buttons"][0]["available_events"] = [
+            EventType.HOLD.value, EventType.AFTER_HOLD.value,
+        ]
+        data["buttons"][0]["dimming"] = settings.to_dict()
+        entry = SimpleNamespace(entry_id="entry", data=data, options={})
+        await async_setup_entry(hass, entry)
+        callback = hass.bus.listeners["state_changed"][0]
+
+        def state(timestamp, event_type):
+            return SimpleNamespace(
+                state=timestamp, attributes={"event_type": event_type}
+            )
+
+        await callback(SimpleNamespace(
+            data={
+                "entity_id": "event.left",
+                "old_state": state("2026-01-01T00:00:00+00:00", "multi_press_1"),
+                "new_state": state("2026-01-01T00:00:03+00:00", "long_press"),
+            },
+            context=None,
+        ))
+        await asyncio.wait_for(hass.services.called.wait(), 1)
+        assert hass.services.calls[0][:2] == ("light", "turn_on")
+        assert hass.services.calls[0][2] < 100
+
+        await callback(SimpleNamespace(
+            data={
+                "entity_id": "event.left",
+                "old_state": state("2026-01-01T00:00:03+00:00", "long_press"),
+                "new_state": state("2026-01-01T00:00:04+00:00", "long_release"),
+            },
+            context=None,
+        ))
+        await callback(SimpleNamespace(
+            data={
+                "entity_id": "event.left",
+                "old_state": state("2026-01-01T00:00:04+00:00", "long_release"),
+                "new_state": state("2026-01-01T00:00:05+00:00", "multi_press_1"),
+            },
+            context=None,
+        ))
+        call_count = len(hass.services.calls)
+        await asyncio.sleep(0.25)
+        assert len(hass.services.calls) == call_count
+        await async_unload_entry(hass, entry)
+
+    asyncio.run(run())
+
+
+def test_unload_awaits_hold_cancellation_and_reload_does_not_duplicate_listeners():
+    async def run():
+        hass = FakeHass()
+        data = create_circuit_config("Room", "switch.test", 1, "id").to_dict()
+        data["execution_parameters"] = {"event_source": "generic", "event_types": ["test_event"]}
+        data["buttons"][0]["source_id"] = "key_1"
+        data["buttons"][0]["dimming"] = {
+            "entity_id": "light.room", "direction": "brighten", "update_interval": 0.1,
+        }
+        entry = SimpleNamespace(entry_id="entry", data=data, options={})
+        await async_setup_entry(hass, entry)
+        await hass.bus.fire("test_event", {
+            "device_id": "switch.test", "button_id": "key_1", "event": "hold",
+        })
+        coordinator = hass.data["universal_smart_dimmer"]["_dimming_coordinator"]
+        hold_task = coordinator._holds["light.room"].task
+        await async_unload_entry(hass, entry)
+        assert hold_task.done()
+        assert not coordinator._holds
+        assert not hass.bus.listeners["test_event"]
+        await async_setup_entry(hass, entry)
+        assert len(hass.bus.listeners["test_event"]) == 1
+        await async_unload_entry(hass, entry)
+
+    asyncio.run(run())
+
+
+def test_deactivation_reload_stops_dimming_and_preserves_assignments():
+    async def run():
+        hass = FakeHass()
+        data = create_circuit_config("Room", "switch.test", 1, "id").to_dict()
+        data["execution_parameters"] = {"event_source": "generic", "event_types": ["test_event"]}
+        data["buttons"][0]["source_id"] = "key_1"
+        data["buttons"][0]["dimming"] = {
+            "entity_id": "light.room", "direction": "brighten", "update_interval": 0.1,
+        }
+        entry = SimpleNamespace(entry_id="entry", data=data, options={})
+        await async_setup_entry(hass, entry)
+        payload = {"device_id": "switch.test", "button_id": "key_1", "event": "hold"}
+        await hass.bus.fire("test_event", payload)
+        coordinator = hass.data["universal_smart_dimmer"]["_dimming_coordinator"]
+        hold_task = coordinator._holds["light.room"].task
+        await async_unload_entry(hass, entry)
+        entry.options = {"circuit": {**data, "active": False}}
+        await async_setup_entry(hass, entry)
+        assert hold_task.done()
+        await hass.bus.fire("test_event", payload)
+        assert not coordinator._holds
+        assert entry.options["circuit"]["buttons"] == data["buttons"]
+        assert len(hass.bus.listeners["test_event"]) == 1
+        await async_unload_entry(hass, entry)
+
+    asyncio.run(run())

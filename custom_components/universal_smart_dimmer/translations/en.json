@@ -1,6 +1,61 @@
 {
   "config": {
     "step": {
+      "source": {"title": "Event source", "description": "For event entities, the state_changed bus event is selected automatically. Otherwise add the event bus types emitted by the switch.", "data": {"event_source": "Event format", "event_types": "Event types"}},
+      "button": {"title": "Choose a button", "data": {"button": "Button"}},
+      "button_source": {"title": "Button source ID", "description": "Select a discovered event entity or enter its ID, not both. For bus events enter button_id, subtype, or endpoint_id. Leave empty to unassign.", "data": {"source_id": "Source ID", "discovered_entity": "Discovered event entity"}},
+      "event_entity_mapping": {"title": "Map event entity types", "description": "Choose a normalized event for each source event below. Unknown names default to Ignore; map only meanings verified for this device. (!) means the source no longer advertises that name. Select Ignore to remove a mapping.\n\n{summary}"},
+      "action": {"title": "Choose a button event", "description": "Only Home Assistant service actions can be saved. Device actions and automation building blocks are not supported.", "data": {"button": "Button", "event": "Event"}},
+      "action_list": {"title": "Ordered actions", "description": "Choose service actions such as light.turn_on. The editor also offers device actions and automation blocks, but these, templates, and response variables cannot be saved. Test actually executes enabled actions without saving. Remove all actions to clear the assignment.", "data": {"actions": "Actions", "test_only": "Run a test without saving", "replace_unsupported": "Replace the existing assignment, including any unsupported fields"}},
+      "action_test_success": {"title": "Action test succeeded", "description": "All enabled actions completed. Your edits have not been saved; continue to return to the editor."},
+      "guided_dimming": {"title": "Choose a button for dimming", "description": "This assistant creates an independent dimming assignment and replaces any profile currently assigned to the button.", "data": {"button": "Button"}},
+      "guided_dimming_mode": {"title": "Dimming mode", "description": "A hold starts dimming and the matching release stops it.", "data": {"direction": "Direction", "color_mode": "Color mode"}},
+      "guided_dimming_settings": {"title": "Dimming settings", "description": "Choose an existing light and its dimming range. Light capabilities are checked when dimming starts.", "data": {"entity_id": "Light", "duration": "Full-range duration (seconds)", "min_brightness": "Minimum brightness", "max_brightness": "Maximum brightness", "update_interval": "Update interval (seconds)", "max_hold_seconds": "Safety timeout (seconds)", "start_kelvin": "Minimum-brightness color temperature (K)", "end_kelvin": "Maximum-brightness color temperature (K)", "start_rgb": "Minimum-brightness color", "end_rgb": "Maximum-brightness color"}},
+      "profile_create": {"title": "Create profile", "description": "Use a unique ID containing lowercase letters, numbers, or underscores.", "data": {"profile_id": "Profile ID"}},
+      "profile_edit": {"title": "Choose profile", "description": "Changes apply to every button using this profile.", "data": {"profile_id": "Profile"}},
+      "profile_empty": {"title": "No profiles", "description": "Create a profile first."},
+      "profile_mode": {"title": "Profile color mode", "data": {"color_mode": "Color mode"}},
+      "profile_settings": {"title": "Profile settings", "description": "Select an existing light. Changes affect all buttons using the profile.", "data": {"entity_id": "Light", "duration": "Full-range duration (seconds)", "min_brightness": "Minimum brightness", "max_brightness": "Maximum brightness", "update_interval": "Update interval (seconds)", "max_hold_seconds": "Safety timeout (seconds)", "start_kelvin": "Minimum-brightness color temperature (K)", "end_kelvin": "Maximum-brightness color temperature (K)", "start_rgb": "Minimum-brightness color", "end_rgb": "Maximum-brightness color"}},
+      "profile_assign": {"title": "Assign or remove dimming", "description": "Assigning a profile replaces this button's current dimming assignment.", "data": {"button": "Button", "profile": "Profile", "direction": "Direction"}},
+      "profile_delete": {"title": "Delete profile", "description": "A profile in use cannot be deleted.", "data": {"profile_id": "Profile"}},
+      "setup_buttons": {
+        "title": "Button sources",
+        "description": "Assign the IDs observed in the switch events. Repeat for each button you want to use.",
+        "menu_options": { "button": "Assign a button source", "setup_actions": "Continue to actions" }
+      },
+      "setup_actions": {
+        "title": "Button event actions",
+        "description": "Assign ordered service actions to button events. Repeat as needed or continue without actions.",
+        "menu_options": { "action": "Assign actions", "setup_dimming": "Continue to dimming", "setup_buttons": "Back to buttons" }
+      },
+      "setup_dimming": {
+        "title": "Dimming and profiles",
+        "description": "Optionally configure direct dimming or create and assign reusable profiles.",
+        "menu_options": {
+          "guided_dimming": "Assign direct dimming", "profile_create": "Create profile",
+          "profile_edit": "Edit profile", "profile_assign": "Assign or remove dimming",
+          "profile_delete": "Delete profile", "setup_review": "Review configuration",
+          "setup_actions": "Back to actions"
+        }
+      },
+      "setup_review": {
+        "title": "Review configuration",
+        "description": "No entry has been saved yet. Review the switch, event source, button sources, actions and profiles below.\n\n{summary}",
+        "menu_options": {
+          "setup_finish": "Validate and save", "setup_switch": "Edit switch", "setup_source": "Edit event source",
+          "setup_buttons": "Edit buttons", "setup_actions": "Edit actions", "setup_dimming": "Edit dimming and profiles"
+        }
+      },
+      "setup_switch": {
+        "title": "Edit switch",
+        "description": "Choose a Home Assistant device or enter the switch ID from its events. Select exactly one. Button count cannot be changed here.",
+        "data": { "name": "Name", "device_id": "Home Assistant device", "switch_id": "Manual switch ID" }
+      },
+      "setup_finish": {
+        "title": "Validate and save",
+        "description": "{summary}\n\nMissing switch or button source: {sources}\nMissing lights: {lights}\nMissing services: {services}\nInvalid service data or response-only service: {data}\nMissing targets: {targets}\n\nValidation does not execute actions or verify physical events. To edit, select return to review.",
+        "data": { "active": "Activate after saving", "review_again": "Return to review without saving" }
+      },
       "user": {
         "title": "Universal Smart Dimmer",
         "description": "Choose a Home Assistant device or enter the switch ID from its events. Select exactly one.",
@@ -13,6 +68,24 @@
       }
     },
     "error": {
+      "invalid_event_types": "Enter unique event types using letters, numbers, and underscores.",
+      "duplicate_source": "This source ID is already assigned to another button.",
+      "unknown_event_entity": "Choose a supported event entity registered to the selected device.",
+      "invalid_event_mapping": "The event mapping is invalid. No changes were saved.",
+      "event_types_changed": "The advertised events changed. Review the refreshed mapping; nothing was saved.",
+      "invalid_actions": "Nothing was saved. Remove unsupported actions, fields, templates, or response variables, and use only service actions.",
+      "action_test_empty": "Add at least one enabled action to run a test.",
+      "action_test_failed": "At least one action failed. Nothing was saved; inspect the Home Assistant logs for details.",
+      "unsupported_existing_actions": "The existing assignment contains unsupported fields or templates. Review the actions and explicitly confirm replacement to avoid losing them unintentionally.",
+      "invalid_dimming": "Dimming settings are invalid or conflict with an enabled hold action.",
+      "unknown_light": "Select an existing Home Assistant light.",
+      "dimming_conflict": "Remove dimming before assigning an enabled hold action.",
+      "invalid_profiles": "Profiles are invalid or an assigned profile was removed.",
+      "invalid_profile_id": "Use lowercase letters, numbers, and underscores for the profile ID.",
+      "duplicate_profile": "That profile ID already exists.",
+      "profile_in_use": "Remove all references to this profile before deleting it.",
+      "unknown_device": "The selected Home Assistant device no longer exists.",
+      "activation_invalid": "Nothing was saved. Correct the issues listed above or return to review.",
       "invalid_button_count": "Only 1, 2, or 4 buttons are supported in Sprint 1.",
       "invalid_input": "The configuration is invalid."
     }
@@ -24,14 +97,18 @@
         "menu_options": {
           "source": "Event source",
           "button": "Button source",
+          "overview": "Button assignments",
           "action": "Button event actions",
-          "dimming": "Hold dimming",
-          "profiles": "Dimming profiles"
+          "guided_dimming": "Dimming assistant",
+          "dimming": "Advanced dimming (JSON)",
+          "profile_manager": "Manage dimming profiles",
+          "profiles": "Dimming profiles",
+          "activation": "Activate or deactivate"
         }
       },
       "source": {
         "title": "Event source",
-        "description": "Add the Home Assistant event bus types emitted by the switch, one at a time.",
+        "description": "For event entities, the state_changed bus event is selected automatically. Otherwise add the event bus types emitted by the switch.",
         "data": { "event_source": "Event format", "event_types": "Event types" }
       },
       "button": {
@@ -40,20 +117,62 @@
       },
       "button_source": {
         "title": "Button source ID",
-        "description": "Enter the button_id, subtype, or endpoint_id from the event payload. Leave empty to unassign.",
-        "data": { "source_id": "Source ID" }
+        "description": "Select a discovered event entity or enter its ID, not both. For bus events enter button_id, subtype, or endpoint_id. Leave empty to unassign.",
+        "data": { "source_id": "Source ID", "discovered_entity": "Discovered event entity" }
       },
+      "event_entity_mapping": {"title": "Map event entity types", "description": "Choose a normalized event for each source event below. Unknown names default to Ignore; map only meanings verified for this device. (!) means the source no longer advertises that name. Select Ignore to remove a mapping.\n\n{summary}"},
       "action": {
         "title": "Choose a button event",
         "description": "Only Home Assistant service actions can be saved. Device actions and automation building blocks are not supported.",
         "data": { "button": "Button", "event": "Event" }
       },
+      "overview": {
+        "title": "Button assignments",
+        "description": "Button/event overview:\n\n| Button | Single | Double | Triple | Before hold | Hold | Release |\n| --- | --- | --- | --- | --- | --- | --- |\n{summary}\n\n[D] Dimming; [S] stop dimming; [!] unsupported event; [off] disabled action. Choose an assignment below to edit its actions.",
+        "data": { "assignment": "Assignment" }
+      },
+      "activation": {
+        "title": "Circuit activation",
+        "description": "Deactivation keeps all assignments. Activation checks configured lights, enabled services, their registered schemas and target references without running actions.\n\nMissing sources: {sources}\nMissing lights: {lights}\nMissing services: {services}\nInvalid service data or response-only service: {data}\nMissing targets: {targets}",
+        "data": { "active": "Active" }
+      },
+      "save_inactive": {
+        "title": "Save as inactive draft",
+        "description": "The active configuration cannot be saved. Save this edit inactive or discard it and return to the menu.\n\nMissing sources: {sources}\nMissing lights: {lights}\nMissing services: {services}\nInvalid actions: {data}\nMissing targets: {targets}",
+        "data": { "save_inactive": "Save inactive" }
+      },
       "action_list": {
         "title": "Ordered actions",
-        "description": "Choose service actions such as light.turn_on. The editor also offers device actions and automation blocks, but these, templates, and response variables cannot be saved. Add, reorder, disable, or remove actions. Remove all to clear the assignment.",
+        "description": "Choose service actions such as light.turn_on. The editor also offers device actions and automation blocks, but these, templates, and response variables cannot be saved. Test actually executes enabled actions without saving. Remove all actions to clear the assignment.",
         "data": {
           "actions": "Actions",
+          "test_only": "Run a test without saving",
           "replace_unsupported": "Replace the existing assignment, including any unsupported fields"
+        }
+      },
+      "action_test_success": {
+        "title": "Action test succeeded",
+        "description": "All enabled actions completed. Your edits have not been saved; continue to return to the editor."
+      },
+      "guided_dimming": {
+        "title": "Choose a button for dimming",
+        "description": "This assistant creates an independent dimming assignment and replaces any profile currently assigned to the button.",
+        "data": { "button": "Button" }
+      },
+      "guided_dimming_mode": {
+        "title": "Dimming mode",
+        "description": "A hold starts dimming and the matching release stops it.",
+        "data": { "direction": "Direction", "color_mode": "Color mode" }
+      },
+      "guided_dimming_settings": {
+        "title": "Dimming settings",
+        "description": "Choose an existing light and its dimming range. Light capabilities are checked when dimming starts.",
+        "data": {
+          "entity_id": "Light", "duration": "Full-range duration (seconds)",
+          "min_brightness": "Minimum brightness", "max_brightness": "Maximum brightness",
+          "update_interval": "Update interval (seconds)", "max_hold_seconds": "Safety timeout (seconds)",
+          "start_kelvin": "Minimum-brightness color temperature (K)", "end_kelvin": "Maximum-brightness color temperature (K)",
+          "start_rgb": "Minimum-brightness color", "end_rgb": "Maximum-brightness color"
         }
       },
       "dimming": {
@@ -69,21 +188,75 @@
         "title": "Dimming profiles",
         "description": "Enter a JSON object mapping profile IDs to settings. Profiles in use cannot be removed.",
         "data": { "profiles": "Profiles (JSON)" }
+      },
+      "profile_manager": {
+        "title": "Manage dimming profiles",
+        "menu_options": {
+          "profile_create": "Create profile", "profile_edit": "Edit profile",
+          "profile_assign": "Assign or remove dimming", "profile_delete": "Delete profile"
+        }
+      },
+      "profile_create": {
+        "title": "Create profile",
+        "description": "Use a unique ID containing lowercase letters, numbers, or underscores.",
+        "data": { "profile_id": "Profile ID" }
+      },
+      "profile_edit": {
+        "title": "Choose profile",
+        "description": "Changes apply to every button using this profile.",
+        "data": { "profile_id": "Profile" }
+      },
+      "profile_empty": { "title": "No profiles", "description": "Create a profile first." },
+      "profile_mode": { "title": "Profile color mode", "data": { "color_mode": "Color mode" } },
+      "profile_settings": {
+        "title": "Profile settings",
+        "description": "Select an existing light. Changes affect all buttons using the profile.",
+        "data": {
+          "entity_id": "Light", "duration": "Full-range duration (seconds)",
+          "min_brightness": "Minimum brightness", "max_brightness": "Maximum brightness",
+          "update_interval": "Update interval (seconds)", "max_hold_seconds": "Safety timeout (seconds)",
+          "start_kelvin": "Minimum-brightness color temperature (K)", "end_kelvin": "Maximum-brightness color temperature (K)",
+          "start_rgb": "Minimum-brightness color", "end_rgb": "Maximum-brightness color"
+        }
+      },
+      "profile_assign": {
+        "title": "Assign or remove dimming",
+        "description": "Assigning a profile replaces this button's current dimming assignment.",
+        "data": { "button": "Button", "profile": "Profile", "direction": "Direction" }
+      },
+      "profile_delete": {
+        "title": "Delete profile",
+        "description": "A profile in use cannot be deleted.",
+        "data": { "profile_id": "Profile" }
       }
     },
     "error": {
       "invalid_input": "The input is invalid.",
+      "activation_invalid": "Activation was not saved. Correct the issues listed above.",
       "invalid_event_types": "Enter unique event types using letters, numbers, and underscores.",
       "duplicate_source": "This source ID is already assigned to another button.",
+      "unknown_event_entity": "Choose a supported event entity registered to the selected device.",
+      "invalid_event_mapping": "The event mapping is invalid. No changes were saved.",
+      "event_types_changed": "The advertised events changed. Review the refreshed mapping; nothing was saved.",
       "invalid_actions": "Nothing was saved. Remove unsupported actions, fields, templates, or response variables, and use only service actions.",
+      "action_test_empty": "Add at least one enabled action to run a test.",
+      "action_test_failed": "At least one action failed. Nothing was saved; inspect the Home Assistant logs for details.",
       "unsupported_existing_actions": "The existing assignment contains unsupported fields or templates. Review the actions and explicitly confirm replacement to avoid losing them unintentionally.",
       "invalid_dimming": "Dimming settings are invalid or conflict with an enabled hold action.",
+      "unknown_light": "Select an existing Home Assistant light.",
       "dimming_conflict": "Remove dimming before assigning an enabled hold action.",
-      "invalid_profiles": "Profiles are invalid or an assigned profile was removed."
+      "invalid_profiles": "Profiles are invalid or an assigned profile was removed.",
+      "invalid_profile_id": "Use lowercase letters, numbers, and underscores for the profile ID.",
+      "duplicate_profile": "That profile ID already exists.",
+      "profile_in_use": "Remove all references to this profile before deleting it."
     }
   },
   "selector": {
-    "event_source": { "options": { "generic": "Generic", "matter": "Matter (experimental)" } },
+    "profile_assignment": { "options": { "remove": "Remove dimming" } },
+    "direction": { "options": { "brighten": "Brighten", "dim": "Dim" } },
+    "color_mode": { "options": { "brightness": "Brightness", "color_temp": "Color temperature", "rgb": "RGB" } },
+    "event_source": { "options": { "generic": "Generic", "matter": "Matter (experimental)", "event_entity": "Home Assistant event entity" } },
+    "event_mapping": { "options": { "ignore": "Ignore", "single_press": "Single press", "double_press": "Double press", "triple_press": "Triple press", "before_hold": "Before hold", "hold": "Hold", "after_hold": "Release" } },
     "event_type": {
       "options": {
         "single_press": "Single press",

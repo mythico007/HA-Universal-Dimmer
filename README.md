@@ -2,6 +2,11 @@
 
 A Home Assistant integration for customizable multi-button switches, flexible actions, and smooth brightness and color dimming.
 
+## License
+
+This project is licensed under the [Apache License 2.0](LICENSE). A copy is
+also included in the integration directory for HACS installations.
+
 ## HACS installation
 
 1. Open HACS in Home Assistant.
@@ -13,6 +18,10 @@ A Home Assistant integration for customizable multi-button switches, flexible ac
 7. Open **Settings > Devices & services**, choose **Add integration**, and select **Universal Smart Dimmer**.
 
 The repository root contains `hacs.json`, and the integration is located at `custom_components/universal_smart_dimmer/`.
+These steps use HACS's custom-repository route; a default-catalog listing is a
+separate submission. Home Assistant 2025.8.0 or later is required by the
+options-flow API. This minimum is based on the upstream API, not a successful
+runtime test.
 
 ## Sprint 1 - Architecture and data model
 
@@ -44,27 +53,53 @@ Running action tasks are cancelled when their configuration entry is unloaded.
 
 ### Configure events and actions
 
-During setup, select a Home Assistant device if its device ID appears in the
-switch's events, or enter the matching switch ID manually (not both). Then open
-the integration's **Configure** button under
-**Settings > Devices & services**:
+The first-setup assistant collects a draft without creating an entry:
 
-1. Select **Event source** and add one or more Home Assistant event bus types,
-   for example `my_switch_event`. Select `generic` for the six
-   normalized event names listed above. The `matter` aliases are experimental.
-2. Select **Button source**, choose a logical button, and enter its source ID.
-   Repeat for each button. The ID must match the event payload's `button_id`,
+1. Select a Home Assistant device for event-entity discovery, or when its ID
+   appears in the switch's bus events. Otherwise enter the matching switch ID
+   manually (not both), and choose the number of buttons.
+2. Select the event format. For **Home Assistant event entity**, the assistant
+   uses `state_changed` and finds enabled, live event entities registered to
+   the selected device. Alternatively, select `generic` or experimental `matter`
+   and enter the switch's event bus
+   types, for example `my_switch_event`.
+3. Assign button sources: for event entities choose a discovered entity, or
+   enter its ID manually; it must still be an event entity registered to
+   the selected device. For each advertised event, the following form lists
+   an `event_N` field and its raw name. Explicitly choose the corresponding
+   normalized event or **Ignore**. Exact normalized names are preselected for
+   compatibility; other names default to **Ignore** and must not be assigned
+   until their meaning has been verified on that device. If the device stops
+   advertising a previously mapped event, it is marked `(!)` and retained
+   until explicitly removed. Otherwise, choose a logical button and enter its bus
+   source ID.
+   Repeat for each button. For bus events the ID must match the payload's `button_id`,
    `subtype`, or `endpoint_id`; the payload's `device_id` (or `switch_id` when
    no `device_id` is present) must match the switch ID entered during setup.
-   Use Home Assistant's developer event tools to inspect the actual payload.
-3. Select **Button event actions**, choose a button and event, then use the
+   For bus events, use Home Assistant's developer event tools to inspect the
+   actual payload. Event-entity updates require a changed timestamp and a known
+   event type; entity restoration and recovery from `unavailable` are ignored
+   to avoid replaying a previous press. Home Assistant replaces the timestamp
+   with `unavailable` and omits the last event attributes while unavailable,
+   so the recovery state alone cannot reliably distinguish a restored event
+   from a new press. Such ambiguous recognized events are logged as warnings;
+   a first press that coincides with recovery can consequently be missed.
+   On the tested device, `multi_press_1` was also emitted after `long_release`.
+   These are separate raw events: if both are mapped, the latter is treated as
+   `single_press` too. Leave `multi_press_1` as **Ignore** when configuring
+   hold-to-dim unless you have verified that the resulting single-press action
+   is safe for that device.
+4. Choose button/event actions and use the
    action editor to add and reorder service actions, for example `light.turn_on`
    and `scene.turn_on`, with their targets and data. Actions may be disabled or
    configured to continue on error. Remove all actions to clear the assignment.
-   Existing service actions and other button assignments are retained.
-   The integration reloads after changes.
-4. For continuous dimming, select **Hold dimming**, choose a button, and enter
-   an assignment such as:
+   Repeat for other events or continue without actions.
+5. Optionally configure direct dimming or create and assign reusable profiles.
+   For direct dimming, select the dimming assistant, choose a button,
+   direction and color mode, then select an existing light and its parameters.
+   The assistant creates an independent assignment and replaces any profile
+   assigned to that button. **Advanced dimming (JSON)** remains available for
+   profile references, removal with `null`, and direct settings such as:
 
    ```json
    {
@@ -84,16 +119,55 @@ the integration's **Configure** button under
    Defaults are shown above. A button cannot combine dimming with enabled
    `hold` actions. Release (`after_hold`) stops the associated dimming
    automatically.
+6. Review the draft, return to edit the switch, sources, actions or dimming as
+   needed, and validate before saving. Changing the button count requires
+   restarting setup. Select whether the entry should be active after saving. Assigned
+   actions and dimming require a matching button source; live services,
+   registered service schemas and referenced targets are checked without
+   executing actions. Until the final confirmation no entry is created; a
+   cancelled flow loses its draft.
+
+After setup, open the integration's **Configure** button under
+**Settings > Devices & services** to use the same editors. Changes to a saved
+entry retain other assignments and reload the integration.
 
 The action editor accepts service calls only, not device actions, automation
 building blocks, response variables, or templates. Unsupported fields are
 rejected rather than discarded, even though Home Assistant's action editor
 offers those action types. Existing assignments with unsupported fields or
 templates require explicit replacement confirmation; review the editor contents
-before confirming. Dimming and profile settings still use JSON.
-The form checks the action service format and duplicate source IDs. Home
-Assistant validates service-specific parameters when an action runs; service
-availability and target existence are not checked when saving.
+before confirming. The advanced dimming and profile editors still use JSON.
+The form checks the action service format and duplicate source IDs when saving.
+
+Use **Button assignments** to see a button/event table and select an assignment
+for editing in the options flow. Administrators can also open **Universal
+Smart Dimmer** in the sidebar for a clickable button/event matrix and edit an
+assignment directly. The matrix uses Home Assistant's action selector when it
+is already loaded; otherwise its built-in service editor supports ordering,
+entities, and JSON for advanced target fields and service data. Only supported
+service actions can be saved. Existing unsupported actions must be reviewed
+and explicitly replaced in the options flow. If another editor changes the
+same assignment, the matrix rejects the save and offers to discard the draft
+and reload. Matrix saves validate the configuration but do not run the live
+reference checks described below when the circuit is inactive. For an active
+circuit, the matrix rejects saves that fail those checks and retains the edit;
+deactivate in the options flow to save a draft with unresolved references.
+
+In the options action editor, **Run a test without
+saving** actually executes enabled service calls; it does not save the draft.
+Check the Home Assistant logs if a test fails. **Activate or deactivate** keeps
+the configuration and stops active holds when the entry reloads. Before
+activation, the integration checks assigned lights, enabled service
+availability, registered service schemas and referenced entities, devices,
+areas, floors and labels without executing actions. They also check assigned
+button sources and discovered event-entity capabilities. Disabled actions are
+not checked. Deactivation is always allowed. An invalid edit to an active
+configuration can be saved as an inactive draft or discarded. These checks do not verify manually
+entered switch identifiers, live event delivery, physical devices, service
+permissions, runtime state or device-specific service behavior. Subsequent
+Home Assistant changes can still make an action fail; Home Assistant
+also validates service data when it runs. The integration does not continuously
+revalidate or automatically deactivate an already-active circuit.
 
 The light must already be on, report a valid brightness, and advertise a
 dimmable color mode. Only one hold at a time may control a light across
@@ -106,8 +180,11 @@ identifiers cannot distinguish every delayed release from a new hold.
 
 ### Reusable color profiles
 
-Select **Dimming profiles** to define profiles shared by buttons in the same
-circuit. Each profile currently targets one light. For example:
+Select **Manage dimming profiles** to create, edit, assign, remove or delete
+profiles using native selectors. One profile can be assigned to several
+buttons with independent directions; edits apply to all of them after reload.
+Referenced profiles cannot be deleted. Each profile currently targets one
+light. **Dimming profiles** remains available as an advanced JSON editor:
 
 ```json
 {
@@ -121,7 +198,7 @@ circuit. Each profile currently targets one light. For example:
 }
 ```
 
-In **Hold dimming**, assign it to one button with
+In **Advanced dimming (JSON)**, assign it to one button with
 `{"profile_id":"living_room","direction":"brighten"}` and to another with
 `{"profile_id":"living_room","direction":"dim"}`. Changing the profile applies
 to both after reload; a profile assigned to a button cannot be deleted.
@@ -140,5 +217,108 @@ within the configured brightness range. Unsupported or incomplete light state
 is logged and no dimming command is sent. Device capabilities are checked when
 the hold starts, not when the profile is saved.
 
-Automatic event discovery, full Home Assistant script actions, public dimmer actions,
-multi-light profiles, and hardware compatibility validation are not implemented.
+Discovery of arbitrary device triggers and bus payloads, automatic
+interpretation of vendor event names, full Home Assistant script actions,
+public dimmer actions, multi-light profiles, and broad hardware compatibility
+validation are not implemented.
+
+### Selected backlog status: Sprints 6–9
+
+This summarizes the listed stories only; it is not a claim that the full
+backlog or these entire sprints are complete.
+
+- **US-034, US-058, US-085:** Guided source/action configuration and checks
+  for duplicate button IDs, incompatible hold actions and live references are
+  implemented for supported service actions. Event-entity discovery offers
+  advertised names for explicit per-entity mapping; arbitrary device-trigger
+  discovery and complete runtime/device capability validation remain open.
+- **US-066–073:** The native setup flow has switch selection, compatible event
+  entity discovery and manual event and button sources, ordered actions, dimming profiles, conflict checks and a
+  review/validation step. Home Assistant's device registry supplies the device
+  selector, but it does not supply the event-bus payloads this integration
+  consumes. Device automation trigger discovery returns integration-specific
+  trigger configurations, not a generic bus event and button mapping; these
+  triggers are not attached by the current adapter. Bus event names and source
+  IDs therefore remain manual. The setup and mapping flow was exercised
+  through Home Assistant's API on Core 2026.12.3 and one entry loaded; the real
+  frontend flow remains untested. Event-entity recovery can suppress a new
+  press when it is indistinguishable from a restored event. Discovery is not
+  complete.
+- **US-035, US-074–077, US-080–081:** Native options editors, an admin-only
+  clickable button/event matrix with direct action editing, explicit action
+  tests and activation are implemented. The matrix's native-selector and
+  fallback paths have browser tests with Home Assistant doubles; the panel and
+  its accessibility remain unverified in a running Home Assistant frontend.
+  Advanced fields in the fallback editor and some profile operations use JSON.
+- **US-044–047, US-083, US-086–089:** Migration and listener cleanup have
+  automated tests using doubles. On Core 2026.12.3, one test entry was created,
+  loaded, exercised, disabled/unloaded, and removed through supported APIs.
+  This does not verify migration of an existing entry or listener cleanup
+  under concurrent events.
+- **US-048–051, US-090:** Apache-2.0 has been selected and its license text is
+  included. Minimum-supported-version compatibility, broad physical-device
+  compatibility, and hardware timing remain unverified. HACS/Hassfest live
+  validation and a default-catalog listing remain external checks.
+
+### Troubleshooting
+
+- If no events arrive, check the bus event type and payload using Home
+  Assistant's developer event tools. The device/switch ID and button source ID
+  must match the configured values. Explicitly map the advertised event entity
+  names to verified meanings; arbitrary bus events are not automatically discovered.
+- If an action fails, check the Home Assistant log for the service and target.
+  Active edits are checked, but external changes can invalidate a saved circuit.
+- If dimming does not start, verify that the light is on and reports brightness
+  and the selected color mode. Kelvin endpoints must fall within the light's
+  reported limits.
+
+## Developer notes
+
+`event_adapter.py` filters bus events and maps source names to normalized button
+events. `domain.py` validates versioned circuits and models button state;
+`actions.py` dispatches service calls in order. `dimming.py` coordinates holds,
+per-light writes and timeout cancellation. Setup registers listeners, while
+unload removes listeners and awaits cancellation of hold tasks. A service call
+already handed to Home Assistant can still finish after a hold stops.
+
+Legacy A/B configurations are validated and converted to schema version 1 before
+setup; unsupported or conflicting legacy data aborts migration without updating
+the entry. The migrated data and options are persisted together. Runtime hold
+state is not persisted.
+
+Run the local tests with `python -m pytest -q`. The tests use Home Assistant API
+doubles and, when Edge or Chrome/Chromium is available, a headless browser for
+the matrix. The browser test is skipped if no supported browser is found. They
+do not establish compatibility with a running Home Assistant instance or its
+frontend. On one test setup, physical gestures produced `multi_press_1`,
+`multi_press_2`, `multi_press_3`, `long_press`, and `long_release`; the raw
+observations and their limits are recorded in `CHANGELOG.md`. In particular,
+`multi_press_1` was observed after hold release and its meaning is not inferred.
+An automated integration test with Home Assistant doubles verifies explicit
+`long_press`/`long_release` mapping and ignores an unmapped trailing event. One
+live test entry used that mapping on a single device: a hold dimmed
+`light.lumino` from brightness 128 to 54, and a separate temporary brightening
+test moved it from 54 to 128. Both releases were followed by `multi_press_1`,
+which was left unmapped; no further light state changes were observed after
+release. This is limited evidence for one device and one light, not a guarantee
+for other hardware or Home Assistant installations.
+One timeout check kept the button held 35.5 seconds after `long_press` with a
+3-second maximum: one light update to brightness 54 was observed 3.9 seconds
+after `long_press`, with no further light state changes through release. This
+state observation does not rule out repeated service calls that leave brightness
+unchanged.
+
+## Release readiness
+
+The manifest contains the integration version, and HACS metadata and an
+installation workflow are present, but their live HACS/Hassfest results have
+not been verified here. Before publication, validate the UI and lifecycle in a
+supported Home Assistant runtime and measure behavior on representative
+devices. [Version 0.1.0 notes](CHANGELOG.md) describe the current work. Automated
+tests do not establish broad hardware compatibility; see the limited,
+single-device observations in `CHANGELOG.md`. No release is implied by the
+tests or live checks.
+
+The project license names mythico007 with a `Copyright 2026` notice. Follow
+the exact [HACS and release checklist](docs/RELEASE_CHECKLIST.md) before
+publishing.

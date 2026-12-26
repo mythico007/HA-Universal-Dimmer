@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from copy import deepcopy
 from typing import TYPE_CHECKING, Any
 
 from .actions import HomeAssistantActionDispatcher
@@ -17,6 +18,7 @@ from .domain import (
     validate_circuit_config,
 )
 from .event_adapter import HomeAssistantButtonEventAdapter
+from .event_entities import configured_mapping
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -26,12 +28,36 @@ if TYPE_CHECKING:
 async def async_setup(hass: "HomeAssistant", config: dict[str, Any]) -> bool:
     """Set up the integration."""
     hass.data.setdefault(DOMAIN, {})
+    from .matrix import async_setup_matrix
+
+    await async_setup_matrix(hass)
     return True
 
 
 async def async_setup_entry(hass: "HomeAssistant", entry: "ConfigEntry") -> bool:
     """Set up one circuit configuration."""
-    circuit = validate_circuit_config(dict(entry.options.get("circuit", entry.data)))
+    data = deepcopy(dict(entry.data))
+    options = deepcopy(dict(entry.options))
+    migrate_data = "schema_version" not in data
+    raw_options = options.get("circuit")
+    migrate_options = isinstance(raw_options, dict) and "schema_version" not in raw_options
+    if migrate_data:
+        if "circuit_id" not in data and "id" not in data and isinstance(raw_options, dict):
+            option_id = raw_options.get("circuit_id", raw_options.get("id"))
+            if option_id is not None:
+                data["circuit_id"] = option_id
+        data = validate_circuit_config(data).to_dict()
+    if migrate_options:
+        if "circuit_id" not in raw_options and "id" not in raw_options:
+            raw_options["circuit_id"] = validate_circuit_config(data).circuit_id
+        options["circuit"] = validate_circuit_config(raw_options).to_dict()
+    if migrate_data or migrate_options:
+        circuit = validate_circuit_config(dict(options.get("circuit", data)))
+        if raw_options is not None and validate_circuit_config(data).circuit_id != circuit.circuit_id:
+            raise ValueError("Legacy data and options have different circuit IDs")
+        hass.config_entries.async_update_entry(entry, data=data, options=options)
+    else:
+        circuit = validate_circuit_config(dict(options.get("circuit", data)))
     domain_data = hass.data.setdefault(DOMAIN, {})
     if "_dimming_coordinator" not in domain_data:
         domain_data["_dimming_coordinator"] = DimmingCoordinator(hass)
@@ -66,10 +92,11 @@ async def async_setup_entry(hass: "HomeAssistant", entry: "ConfigEntry") -> bool
     source_name = str(
         circuit.execution_parameters.get("event_source", "generic")
     )
-    event_adapter = HomeAssistantButtonEventAdapter(
-        source_normalizer,
-        source_name,
-    )
+    mappings = {
+        button.source_id: configured_mapping(circuit.execution_parameters, button.source_id)
+        for button in circuit.buttons if button.source_id
+    } if source_name == "event_entity" else {}
+    event_adapter = HomeAssistantButtonEventAdapter(source_normalizer, source_name, mappings)
     sequencer = EventSequencer()
     dispatcher = HomeAssistantActionDispatcher(hass, circuit)
     tasks: set[asyncio.Task[None]] = set()
@@ -121,6 +148,16 @@ async def async_setup_entry(hass: "HomeAssistant", entry: "ConfigEntry") -> bool
         "subscriptions": subscriptions,
         "tasks": tasks,
     }
+    if "_matrix" in domain_data:
+        from .matrix import async_show_matrix
+
+        try:
+            await async_show_matrix(hass)
+        except Exception:
+            domain_data.pop(entry.entry_id)
+            for unsubscribe in subscriptions:
+                unsubscribe()
+            raise
     return True
 
 
@@ -130,10 +167,22 @@ async def async_unload_entry(hass: "HomeAssistant", entry: "ConfigEntry") -> boo
     runtime = domain_data.pop(entry.entry_id)
     for unsubscribe in runtime["subscriptions"]:
         unsubscribe()
-    domain_data["_dimming_coordinator"].stop_entry(entry.entry_id)
+    await domain_data["_dimming_coordinator"].async_stop_entry(entry.entry_id)
     tasks = tuple(runtime["tasks"])
     for task in tasks:
         task.cancel()
     if tasks:
         await asyncio.gather(*tasks, return_exceptions=True)
     return True
+
+
+async def async_remove_entry(hass: "HomeAssistant", entry: "ConfigEntry") -> None:
+    """Remove the shared panel after the final entry is deleted."""
+    domain_data = hass.data.get(DOMAIN, {})
+    if "_matrix" in domain_data and not any(
+        other.entry_id != entry.entry_id
+        for other in hass.config_entries.async_entries(DOMAIN)
+    ):
+        from .matrix import hide_matrix
+
+        hide_matrix(hass)

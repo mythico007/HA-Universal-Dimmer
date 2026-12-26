@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import datetime
+import logging
 from typing import TYPE_CHECKING, Callable
 
 from .domain import (
@@ -15,6 +17,8 @@ from .domain import (
 if TYPE_CHECKING:
     from homeassistant.core import Context, Event, HomeAssistant
 
+_LOGGER = logging.getLogger(__name__)
+
 
 class HomeAssistantButtonEventAdapter:
     """Listen only to configured event types and device/source identities."""
@@ -23,9 +27,11 @@ class HomeAssistantButtonEventAdapter:
         self,
         source_normalizer: EventSourceNormalizer,
         source_name: str,
+        event_entity_mappings: Mapping[str, Mapping[str, str] | None] | None = None,
     ) -> None:
         self.source_normalizer = source_normalizer
         self.source_name = source_name
+        self._event_entity_mappings = event_entity_mappings or {}
         self._base_adapter = ButtonEventAdapter()
         self._subscriptions: list[Callable[[], None]] = []
 
@@ -101,17 +107,22 @@ class HomeAssistantButtonEventAdapter:
         async def handle_event(event: "Event") -> None:
             if not active:
                 return
-            normalized = self.normalize_event(
-                configured_switch_id,
-                button_source_ids,
-                event.data,
-            )
+            if self.source_name == "event_entity":
+                normalized = self._normalize_entity_event(event.data, configured_switch_id, button_source_ids)
+            else:
+                normalized = self.normalize_event(configured_switch_id, button_source_ids, event.data)
             if normalized is not None:
                 callback(normalized, event.context)
 
-        for event_type in event_types:
-            unsubscribe = hass.bus.async_listen(event_type, handle_event)
-            self._subscriptions.append(unsubscribe)
+        try:
+            for event_type in event_types:
+                unsubscribe = hass.bus.async_listen(event_type, handle_event)
+                self._subscriptions.append(unsubscribe)
+        except Exception:
+            for unsubscribe in tuple(self._subscriptions):
+                unsubscribe()
+            self._subscriptions.clear()
+            raise
 
         def unsubscribe_all() -> None:
             nonlocal active
@@ -121,3 +132,34 @@ class HomeAssistantButtonEventAdapter:
             self._subscriptions.clear()
 
         return unsubscribe_all
+
+    def _normalize_entity_event(
+        self, payload: Mapping[str, object], switch_id: str,
+        button_source_ids: Mapping[str, str],
+    ) -> NormalizedButtonEvent | None:
+        entity_id = payload.get("entity_id")
+        button_id = button_source_ids.get(entity_id) if isinstance(entity_id, str) else None
+        old = payload.get("old_state")
+        new = payload.get("new_state")
+        if not button_id or old is None or new is None:
+            return None
+        if new.state in ("unknown", "unavailable") or old.state == new.state:
+            return None
+        try:
+            datetime.fromisoformat(new.state)
+            raw_event = new.attributes.get("event_type")
+            if not isinstance(raw_event, str):
+                return None
+            mapping = self._event_entity_mappings.get(entity_id)
+            normalized = raw_event if mapping is None else mapping.get(raw_event)
+            event_type = EventType(normalized)
+        except (ValueError, TypeError):
+            return None
+        if old.state == "unavailable":
+            _LOGGER.warning(
+                "Ignored ambiguous event entity recovery for %s: the event could be "
+                "a restored event or a new press during recovery",
+                entity_id,
+            )
+            return None
+        return NormalizedButtonEvent(switch_id=switch_id, button_id=button_id, event_type=event_type)

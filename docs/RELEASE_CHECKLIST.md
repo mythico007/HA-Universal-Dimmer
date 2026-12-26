@@ -1,0 +1,49 @@
+# HACS and release checklist
+
+This checklist describes required publication gates; completing local
+preparation does not mean that HACS or Hassfest has accepted the repository.
+The current manifest version is not automatically authorization for the next
+release.
+
+## Before a release
+
+- [ ] Confirm the intended release version and tag naming with the maintainer.
+- [ ] Update `custom_components/universal_smart_dimmer/manifest.json` to that
+  version. Keep the HACS minimum Home Assistant version in `hacs.json`
+  consistent with the minimum version stated in the README and verified
+  runtime API requirements.
+- [ ] Replace or supplement the `Unreleased` section in `CHANGELOG.md` with
+  accurate notes for the selected release. Keep limitations and live evidence
+  clearly distinguished from automated test results.
+- [ ] Confirm both Apache-2.0 license copies are identical and retain the
+  copyright notice `Copyright 2026 mythico007`. Review applicable
+  third-party notices before distribution.
+- [ ] Run the local test suite with `python -m pytest -q`. Parse
+  `hacs.json`, the integration manifest, translation JSON files and
+  `strings.json`; parse the GitHub Actions workflow as YAML; run
+  `git diff --check`.
+- [ ] Verify supported Home Assistant versions using the real frontend,
+  including install/setup, options editing, matrix interactions, activation,
+  upgrade/migration, unload and restart. Validate representative physical
+  devices before making compatibility claims.
+- [ ] Review the final changes, release notes, integration version, HACS
+  metadata, license notices and known limitations. Confirm that the repository
+  is public and that GitHub Actions is enabled and allowed to run the
+  validation workflow.
+- [ ] On the exact candidate revision, inspect the GitHub Actions run and
+  confirm both HACS and Hassfest jobs succeed. Local checks do not substitute
+  for these remote validators.
+
+## Publishing
+
+- [ ] Choose the release tag only after the release version is approved; make
+  it match the version recorded in the integration manifest.
+- [ ] Create and publish the GitHub release with the reviewed changelog notes.
+  Do not publish a tag or release until the maintainer explicitly authorizes it.
+- [ ] For a HACS default-catalog listing, follow the current HACS submission
+  requirements and complete any external review. Otherwise, provide the
+  repository URL and the HACS custom-repository installation instructions.
+- [ ] If an external submission or workflow requires a GitHub token, configure
+  it only in the repository or organization Actions secrets with the minimum
+  required permissions. The current validation workflow does not define a
+  personal-token secret; never put a token in repository files.

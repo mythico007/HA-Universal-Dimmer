@@ -445,6 +445,9 @@ class CircuitConfig:
         button_ids = [button.button_id for button in self.buttons]
         if len(button_ids) != len(set(button_ids)):
             raise ConfigValidationError("Button IDs must be unique")
+        source_ids = [button.source_id for button in self.buttons if button.source_id is not None]
+        if len(source_ids) != len(set(source_ids)):
+            raise ConfigValidationError("Button source IDs must be unique")
         for button in self.buttons:
             if isinstance(button.dimming, DimmingReference) and button.dimming.profile_id not in self.dimming_profiles:
                 raise ConfigValidationError(f"Unknown dimming profile: {button.dimming.profile_id}")
@@ -591,6 +594,7 @@ def migrate_legacy_config(value: Mapping[str, object]) -> CircuitConfig:
         "buttons",
         "event_mappings",
         "dimmer_profile_refs",
+        "dimming_profiles",
         "execution_parameters",
         "active",
     }
@@ -601,10 +605,17 @@ def migrate_legacy_config(value: Mapping[str, object]) -> CircuitConfig:
             + ", ".join(sorted(unknown_keys))
         )
 
+    if "circuit_id" in value and "id" in value and value["circuit_id"] != value["id"]:
+        raise ConfigValidationError("Conflicting legacy circuit IDs")
+    if "name" in value and "title" in value and value["name"] != value["title"]:
+        raise ConfigValidationError("Conflicting legacy circuit names")
+
     circuit_id = value.get("circuit_id", value.get("id"))
     name = value.get("name", value.get("title"))
     switch_id = value.get("switch_id")
     if not isinstance(circuit_id, str) or not circuit_id.strip():
+        if "circuit_id" in value or "id" in value:
+            raise ConfigValidationError("Legacy circuit ID must not be empty")
         circuit_id = str(uuid.uuid4())
     if not isinstance(name, str) or not name.strip():
         raise ConfigValidationError("Legacy circuit name is required")
@@ -616,8 +627,10 @@ def migrate_legacy_config(value: Mapping[str, object]) -> CircuitConfig:
         raw_button_ids: Sequence[object] = tuple(legacy_buttons.keys())
     elif isinstance(legacy_buttons, list):
         raw_button_ids = tuple(legacy_buttons)
-    else:
+    elif legacy_buttons is None:
         raw_button_ids = ("A", "B")
+    else:
+        raise ConfigValidationError("Legacy buttons must be a list or object")
 
     normalized_legacy_ids: list[str] = []
     for raw_id in raw_button_ids:
@@ -635,6 +648,18 @@ def migrate_legacy_config(value: Mapping[str, object]) -> CircuitConfig:
     event_mappings = value.get("event_mappings", {})
     if not isinstance(event_mappings, Mapping):
         raise ConfigValidationError("Legacy event_mappings must be an object")
+    nested = any(isinstance(item, Mapping) for item in event_mappings.values())
+    if nested and (
+        set(event_mappings) - set(normalized_legacy_ids)
+        or any(not isinstance(item, Mapping) for item in event_mappings.values())
+    ):
+        raise ConfigValidationError("Legacy event mappings mix incompatible or unknown buttons")
+    if not nested:
+        for key in event_mappings:
+            if not isinstance(key, str):
+                raise ConfigValidationError("Legacy event names must be strings")
+            if "__" in key and key.split("__", 1)[0] not in normalized_legacy_ids:
+                raise ConfigValidationError(f"Unknown legacy button in event mapping: {key}")
 
     buttons: list[ButtonConfig] = []
     for index, legacy_id in enumerate(normalized_legacy_ids, start=1):
@@ -650,14 +675,14 @@ def migrate_legacy_config(value: Mapping[str, object]) -> CircuitConfig:
             raw_for_button = legacy_button
         elif isinstance(legacy_button, str):
             raw_for_button = {"name": legacy_button}
+        elif legacy_button is not None:
+            raise ConfigValidationError(f"Invalid legacy button '{legacy_id}'")
+        allowed_button_fields = {"name", "source_id", "available_events", "dimming", "event_actions"}
+        if set(raw_for_button) - allowed_button_fields:
+            raise ConfigValidationError(f"Legacy button '{legacy_id}' contains unsupported fields")
 
-        nested_mappings = {
-            legacy_id: event_mappings.get(legacy_id)
-            for legacy_id in normalized_legacy_ids
-            if isinstance(event_mappings.get(legacy_id), Mapping)
-        }
-        if nested_mappings:
-            legacy_events = nested_mappings.get(legacy_id, {})
+        if nested:
+            legacy_events = event_mappings.get(legacy_id, {})
             if not isinstance(legacy_events, Mapping):
                 raise ConfigValidationError(
                     f"Legacy event mappings for '{legacy_id}' must be an object"
@@ -673,11 +698,23 @@ def migrate_legacy_config(value: Mapping[str, object]) -> CircuitConfig:
                         continue
                 mappings_to_process += ((event_key, raw_list),)
 
+        nested_actions = raw_for_button.get("event_actions")
+        if nested_actions is not None:
+            if not isinstance(nested_actions, Mapping) or mappings_to_process:
+                raise ConfigValidationError(f"Conflicting legacy actions for '{legacy_id}'")
+            mappings_to_process = tuple(nested_actions.items())
+
         for event_key, raw_list in mappings_to_process:
             if not isinstance(raw_list, list):
                 raise ConfigValidationError(
                     f"Legacy actions for '{legacy_id}/{event_key}' must be a list"
                 )
+            supported_action_fields = {"service", "target", "data", "enabled", "continue_on_error", "alias", "metadata"}
+            if any(
+                not isinstance(action, Mapping) or set(action) - supported_action_fields
+                for action in raw_list
+            ):
+                raise ConfigValidationError("Legacy actions contain unsupported fields")
             actions = tuple(
                 ActionConfig.from_dict(action)
                 for action in raw_list
@@ -685,19 +722,28 @@ def migrate_legacy_config(value: Mapping[str, object]) -> CircuitConfig:
             )
             if len(actions) != len(raw_list):
                 raise ConfigValidationError("Every legacy action must be an object")
-            event_actions[EventType.from_value(event_key)] = actions
+            event_type = EventType.from_value(event_key)
+            if event_type in event_actions:
+                raise ConfigValidationError(f"Duplicate legacy event mapping for '{legacy_id}/{event_key}'")
+            event_actions[event_type] = actions
 
         button_name = raw_for_button.get("name")
         if not isinstance(button_name, str) or not button_name.strip():
+            if "name" in raw_for_button:
+                raise ConfigValidationError(f"Legacy button '{legacy_id}' has an invalid name")
             button_name = legacy_id
 
-        buttons.append(
-            ButtonConfig(
-                button_id=f"button_{index}",
-                name=button_name,
-                event_actions=event_actions,
-            )
-        )
+        buttons.append(ButtonConfig.from_dict({
+            "button_id": f"button_{index}",
+            "name": button_name,
+            "source_id": raw_for_button.get("source_id"),
+            "available_events": raw_for_button.get("available_events", []),
+            "dimming": raw_for_button.get("dimming"),
+            "event_actions": {
+                event_type.value: [action.to_dict() for action in actions]
+                for event_type, actions in event_actions.items()
+            },
+        }))
 
     raw_profiles = value.get("dimmer_profile_refs", [])
     if not isinstance(raw_profiles, list) or not all(
@@ -711,16 +757,17 @@ def migrate_legacy_config(value: Mapping[str, object]) -> CircuitConfig:
     if not isinstance(active, bool):
         raise ConfigValidationError("active must be boolean")
 
-    return CircuitConfig(
-        schema_version=CONFIG_VERSION,
-        circuit_id=circuit_id,
-        name=name,
-        switch_id=switch_id,
-        buttons=tuple(buttons),
-        dimmer_profile_refs=tuple(raw_profiles),
-        execution_parameters=dict(execution_parameters),
-        active=active,
-    )
+    return validate_circuit_config({
+        "schema_version": CONFIG_VERSION,
+        "circuit_id": circuit_id,
+        "name": name,
+        "switch_id": switch_id,
+        "buttons": [button.to_dict() for button in buttons],
+        "dimmer_profile_refs": raw_profiles,
+        "dimming_profiles": value.get("dimming_profiles", {}),
+        "execution_parameters": dict(execution_parameters),
+        "active": active,
+    })
 
 
 class DimmerState(str, Enum):

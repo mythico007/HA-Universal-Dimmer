@@ -3,6 +3,7 @@
   "name": "Universal Smart Dimmer",
   "codeowners": ["@mythico007"],
   "config_flow": true,
+  "dependencies": ["panel_custom"],
   "documentation": "https://github.com/mythico007/HA-Universal-Dimmer",
   "iot_class": "local_push",
   "integration_type": "device",

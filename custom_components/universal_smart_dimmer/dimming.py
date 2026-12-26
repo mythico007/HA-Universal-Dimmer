@@ -115,6 +115,15 @@ class DimmingCoordinator:
                 self._end(hold)
         self._blocked = {owner for owner in self._blocked if owner[0] != entry_id}
 
+    async def async_stop_entry(self, entry_id: str) -> None:
+        tasks = tuple(
+            hold.task for hold in self._holds.values()
+            if hold.owner[0] == entry_id and hold.task is not None
+        )
+        self.stop_entry(entry_id)
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
     def _active(self, hold: _Hold) -> bool:
         return self._holds.get(hold.config.entity_id) is hold
 
