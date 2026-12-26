@@ -40,13 +40,16 @@ yet been verified; see [Release readiness](#release-readiness).
 
 ### HACS custom repository
 
-1. Open HACS in Home Assistant.
-2. Open **Integrations**.
-3. Choose **Custom repositories** from HACS.
-4. Add `https://github.com/mythico007/HA-Universal-Dimmer` as an **Integration**.
-5. Install **Universal Smart Dimmer**.
-6. Restart Home Assistant.
-7. Open **Settings > Devices & services**, choose **Add integration**, and select **Universal Smart Dimmer**.
+1. Open HACS in Home Assistant and choose **Integrations**.
+2. Open **Custom repositories**, add
+   `https://github.com/mythico007/HA-Universal-Dimmer`, and choose the
+   **Integration** category.
+3. Find **Universal Smart Dimmer** in HACS and install it. If HACS offers a
+   version choice, select the intended available version.
+4. Restart Home Assistant.
+5. Open **Settings > Devices & services**, choose **Add integration**, and
+   select **Universal Smart Dimmer**. Continue with
+   [Guided setup](#guided-setup).
 
 These steps use HACS's custom-repository route; inclusion in the HACS default
 catalog is a separate process. No release has been published yet, and
@@ -54,12 +57,17 @@ installation through HACS has not been verified end to end.
 
 ### Manual installation
 
-1. Copy the complete `custom_components/universal_smart_dimmer` directory from
-   this repository into your Home Assistant configuration directory under
-   `custom_components/universal_smart_dimmer`.
-2. Restart Home Assistant.
-3. Open **Settings > Devices & services**, choose **Add integration**, and
-   select **Universal Smart Dimmer**.
+1. Download the intended repository revision and extract it. Back up any
+   existing installation before replacing it.
+2. Copy the complete `custom_components/universal_smart_dimmer` directory from
+   the extracted repository into `<config>/custom_components/`.
+   The resulting path must be
+   `<config>/custom_components/universal_smart_dimmer/manifest.json`, not an
+   extra nested `universal_smart_dimmer` directory.
+3. Restart Home Assistant.
+4. Open **Settings > Devices & services**, choose **Add integration**, and
+   select **Universal Smart Dimmer**. Continue with
+   [Guided setup](#guided-setup).
 
 ## Guided setup
 
@@ -81,17 +89,25 @@ The first-setup assistant collects a draft without creating an entry. The
 normalized events available for assignment are `single_press`, `double_press`,
 `triple_press`, `before_hold`, `hold` and `after_hold`:
 
-1. Select a Home Assistant device for event-entity discovery, or when its ID
-   appears in the switch's bus events. Otherwise enter the matching switch ID
-   manually (not both), and choose the number of buttons.
+Before configuring actions, use Home Assistant's developer tools to observe
+the chosen event entity's `event_type` attribute or listen to the device's bus
+event type. Observe each gesture separately, including what happens after
+release. Do this on a non-critical test device, and account for any existing
+automations that may also react. Do not infer the meaning of raw names from
+the example below; devices can behave differently.
+
+1. Enter a name and select a Home Assistant device for event-entity discovery,
+   or when its ID appears in the switch's bus events. Otherwise enter the
+   matching switch ID manually (not both), and choose one, two or four buttons.
 2. Select the event format. For **Home Assistant event entity**, the assistant
    uses `state_changed` and finds enabled, live event entities registered to
-   the selected device. Alternatively, select `generic` or experimental `matter`
-   and enter the switch's event bus
-   types, for example `my_switch_event`.
-3. Assign button sources: for event entities choose a discovered entity, or
-   enter its ID manually; it must still be an event entity registered to
-   the selected device. For each advertised event, the following form lists
+   the selected device. Alternatively, select `generic` or experimental
+   `matter` and enter the observed event bus types, for example
+   `my_switch_event`.
+3. Choose **Assign a button source** and select a logical button. For event
+   entities choose a discovered entity, or enter its ID manually; it must still
+   be an event entity registered to the selected device, for example
+   `event.example_button`. For each advertised event, the following form lists
    an `event_N` field and its raw name. Explicitly choose the corresponding
    normalized event or **Ignore**. Exact normalized names are preselected for
    compatibility; other names default to **Ignore** and must not be assigned
@@ -115,14 +131,16 @@ normalized events available for assignment are `single_press`, `double_press`,
    `single_press` too. Leave `multi_press_1` as **Ignore** when configuring
    hold-to-dim unless you have verified that the resulting single-press action
    is safe for that device.
-4. Choose button/event actions and use the
+   Choose **Continue to actions** when the required button sources are assigned.
+4. Choose **Assign actions**, select a button and normalized event, and use the
    action editor to add and reorder service actions, for example `light.turn_on`
-   and `scene.turn_on`, with their targets and data. Actions may be disabled or
-   configured to continue on error. Remove all actions to clear the assignment.
-   Repeat for other events or continue without actions.
+   targeting `light.example_lamp`, or `scene.turn_on` with its target. Actions
+   may be disabled or configured to continue on error. Remove all actions to
+   clear the assignment. Repeat for other events, or choose **Continue to
+   dimming** without adding actions.
 5. Optionally configure direct dimming or create and assign reusable profiles.
-   For direct dimming, select the dimming assistant, choose a button,
-   direction and color mode, then select an existing light and its parameters.
+   Choose **Assign direct dimming**, select a button, direction and color mode,
+   then select an existing light such as `light.example_lamp` and its parameters.
    The assistant creates an independent assignment and replaces any profile
    assigned to that button. **Advanced dimming (JSON)** remains available for
    profile references, removal with `null`, and direct settings such as:
@@ -148,10 +166,11 @@ normalized events available for assignment are `single_press`, `double_press`,
    `long_release` for a hold, map those raw events to `hold` and `after_hold`
    respectively. If it also emits `multi_press_1` after release, leave that
    event ignored unless its additional action is known to be safe.
-6. Review the draft, return to edit the switch, sources, actions or dimming as
-   needed, and validate before saving. Changing the button count requires
-   restarting setup. Select whether the entry should be active after saving. Assigned
-   actions and dimming require a matching button source; live services,
+6. Choose **Review configuration**, return to edit the switch, sources,
+   actions or dimming as needed, then choose **Validate and save**. Changing
+   the button count requires restarting setup. Select whether the entry should
+   be active after saving. Assigned actions and dimming require a matching
+   button source; live services,
    registered service schemas and referenced targets are checked without
    executing actions. Until the final confirmation no entry is created; a
    cancelled flow loses its draft.
@@ -200,6 +219,19 @@ Home Assistant changes can still make an action fail; Home Assistant
 also validates service data when it runs. The integration does not continuously
 revalidate or automatically deactivate an already-active circuit.
 
+To edit an action in the sidebar matrix:
+
+1. As an administrator, open **Universal Smart Dimmer** in the sidebar and
+   select the circuit if more than one is available.
+2. Select the cell for the button and event to change. Add, remove or reorder
+   supported service actions and review their targets and data.
+3. Select **Save** to apply the assignment, or **Cancel** to discard it. If a
+   conflicting edit is reported, reload and review the assignment before
+   entering your changes again.
+
+The matrix edits action assignments, not the event-source mapping or dimming
+settings; use **Configure** for those.
+
 ### Hold-to-dim behavior
 
 The light must already be on, report a valid brightness, and advertise a
@@ -210,6 +242,13 @@ is required before the same button can start another hold. Stops prevent new
 dimming commands, but cannot undo a command already handed to Home Assistant
 or guarantee when a physical lamp stops responding. Events without sequence
 identifiers cannot distinguish every delayed release from a new hold.
+
+For an initial check, use a non-critical light and a known safe brightness,
+keep the matching release mapped, and briefly hold and release the button
+while observing the light. Stop if the result is unexpected; deactivate the
+circuit if necessary. A safety timeout is a fallback, not proof that a
+physical light has stopped. **Run a test without saving** executes service
+actions, so use it only after checking their targets and intended effects.
 
 ### Reusable color profiles
 
@@ -304,11 +343,18 @@ backlog or these entire sprints are complete.
   Assistant's developer event tools. The device/switch ID and button source ID
   must match the configured values. Explicitly map the advertised event entity
   names to verified meanings; arbitrary bus events are not automatically discovered.
+- If an event entity is missing from discovery, check that it is enabled,
+  registered to the selected device, has a live state and advertises event
+  types. A manual entity ID must satisfy the same conditions.
 - If an action fails, check the Home Assistant log for the service and target.
   Active edits are checked, but external changes can invalidate a saved circuit.
 - If dimming does not start, verify that the light is on and reports brightness
-  and the selected color mode. Kelvin endpoints must fall within the light's
-  reported limits.
+  and the selected color mode, and that hold and release are mapped correctly.
+  Kelvin endpoints must fall within the light's reported limits. After a
+  timeout or conflicting hold, release the button before trying again.
+- If the sidebar matrix cannot be opened, check that the integration is loaded
+  and the user is an administrator. Its behavior in the real Home Assistant
+  frontend remains unverified.
 
 ## Developer notes
 
