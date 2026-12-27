@@ -60,14 +60,18 @@
         "description": "{summary}\n\nFehlende Schalter- oder Tastenquelle: {sources}\nFehlende Lampen oder ungültige Farbtemperaturgrenzen: {lights}\nFehlende Dienste: {services}\nUngültige Dienstdaten oder Dienst mit verpflichtender Antwort: {data}\nFehlende Ziele: {targets}\n\nDie Prüfung führt keine Aktionen aus und prüft keine physischen Ereignisse. Zum Bearbeiten zur Übersicht zurückkehren.",
         "data": { "active": "Nach dem Speichern aktivieren", "review_again": "Ohne Speichern zur Übersicht zurückkehren" }
       },
+      "button_count": {
+        "title": "Anzahl der Tasten",
+        "description": "Vorschlag anhand einheitlich nummerierter, verfügbarer Ereignisentitäten: {suggestion}. '-' bedeutet kein verlässlicher Vorschlag; der Standardwert ist 2. Das Gerät prüfen und 1, 2 oder 4 Tasten auswählen. Die Anzahl kann später in dieser Einrichtung nicht geändert werden.",
+        "data": { "button_count": "Anzahl der Tasten", "back_to_device": "Zur Geräteauswahl zurückkehren" }
+      },
       "user": {
         "title": "Universal Smart Dimmer",
         "description": "Ein Home-Assistant-Gerät auswählen oder die Schalter-ID aus dessen Ereignissen eingeben. Genau eine Angabe ist erforderlich.",
         "data": {
           "name": "Name",
           "device_id": "Home-Assistant-Gerät",
-          "switch_id": "Manuelle Schalter-ID",
-          "button_count": "Anzahl der Tasten"
+          "switch_id": "Manuelle Schalter-ID"
         }
       }
     },

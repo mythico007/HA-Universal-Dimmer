@@ -15,6 +15,9 @@
 - Fixed event-source suggestions for entity IDs with an instance suffix after
   the button number. Ambiguous numbering is not proposed, and attempting to
   apply an empty suggestion list now shows an explanation.
+- Added an editable button-count suggestion after device selection when its
+  event entities form a single unambiguous numbered group. Incomplete,
+  unavailable or ambiguous discovery falls back to manual selection.
 
 ### Limited live observations
 

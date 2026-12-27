@@ -28,7 +28,7 @@ from .domain import (
     create_circuit_config,
     validate_circuit_config,
 )
-from .event_entities import configured_mapping, discover_event_entities, suppress_single_after_hold
+from .event_entities import configured_mapping, discover_event_entities, suggest_button_count, suppress_single_after_hold
 from .validation import activation_issues as _activation_issues
 
 
@@ -1103,37 +1103,71 @@ class UniversalSmartDimmerConfigFlow(_CircuitEditor, config_entries.ConfigFlow, 
         errors: dict[str, str] = {}
         if user_input is not None:
             try:
+                name = user_input["name"]
                 switch_id = user_input.get("switch_id", "").strip()
                 device_id = user_input.get("device_id", "")
+                if not isinstance(name, str) or not name.strip():
+                    raise ValueError("A name is required")
                 if bool(switch_id) == bool(device_id):
                     raise ValueError("Choose a device or enter a switch ID")
                 if device_id and device_registry.async_get(self.hass).async_get(device_id) is None:
                     errors["base"] = "unknown_device"
                 else:
-                    circuit = create_circuit_config(
-                        name=user_input["name"],
-                        switch_id=device_id or switch_id,
-                        button_count=user_input["button_count"],
+                    self._initial_selection = {
+                        "name": name, "device_id": device_id, "switch_id": switch_id,
+                    }
+                    self._button_count_suggestion = (
+                        suggest_button_count(self.hass, device_id) if device_id else None
                     )
-                    self._draft = circuit.to_dict()
-                    self._setup_device_id = device_id
-                    await self.async_set_unique_id(circuit.circuit_id)
-                    self._abort_if_unique_id_configured()
-                    return await self.async_step_setup_source()
-            except (ValueError, TypeError):
+                    return await self.async_step_button_count()
+            except (KeyError, ValueError, TypeError):
                 errors["base"] = "invalid_input"
+        values = user_input if user_input is not None else getattr(self, "_initial_selection", {})
         schema = vol.Schema(
             {
-                vol.Required("name", default=(user_input or {}).get("name", "")): str,
+                vol.Required("name", default=values.get("name", "")): str,
                 vol.Optional("device_id", **(
-                    {"default": user_input["device_id"]}
-                    if user_input and user_input.get("device_id") else {}
+                    {"default": values["device_id"]} if values.get("device_id") else {}
                 )): selector.DeviceSelector(),
-                vol.Optional("switch_id", default=(user_input or {}).get("switch_id", "")): str,
-                vol.Required("button_count", default=(user_input or {}).get("button_count", 2)): vol.In(SUPPORTED_BUTTON_COUNTS),
+                vol.Optional("switch_id", default=values.get("switch_id", "")): str,
             }
         )
         return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
+
+    async def async_step_button_count(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if user_input.get("back_to_device") is True:
+                return await self.async_step_user()
+            count = user_input.get("button_count")
+            selection = self._initial_selection
+            if type(count) is not int or count not in SUPPORTED_BUTTON_COUNTS:
+                errors["base"] = "invalid_button_count"
+            elif selection["device_id"] and device_registry.async_get(self.hass).async_get(selection["device_id"]) is None:
+                errors["base"] = "unknown_device"
+            else:
+                circuit = create_circuit_config(
+                    name=selection["name"],
+                    switch_id=selection["device_id"] or selection["switch_id"],
+                    button_count=count,
+                )
+                self._draft = circuit.to_dict()
+                self._setup_device_id = selection["device_id"]
+                await self.async_set_unique_id(circuit.circuit_id)
+                self._abort_if_unique_id_configured()
+                return await self.async_step_setup_source()
+        selected = (user_input or {}).get("button_count", self._button_count_suggestion or 2)
+        if type(selected) is not int or selected not in SUPPORTED_BUTTON_COUNTS:
+            selected = self._button_count_suggestion or 2
+        return self.async_show_form(
+            step_id="button_count",
+            data_schema=vol.Schema({
+                vol.Required("button_count", default=selected): vol.In(SUPPORTED_BUTTON_COUNTS),
+                vol.Optional("back_to_device", default=False): bool,
+            }),
+            description_placeholders={"suggestion": str(self._button_count_suggestion or "-")},
+            errors=errors,
+        )
 
     async def async_step_setup_source(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         self._setup_stage = "source"

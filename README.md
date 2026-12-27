@@ -100,7 +100,17 @@ the example below; devices can behave differently.
 
 1. Enter a name and select a Home Assistant device for event-entity discovery,
    or when its ID appears in the switch's bus events. Otherwise enter the
-   matching switch ID manually (not both), and choose one, two or four buttons.
+   matching switch ID manually (not both). On the next screen choose one,
+   two or four buttons. When available event entities have one consistent,
+   contiguous numbered `button` or `taste` group with matching recognized
+   press events, the integration suggests its count. Additional instance
+   suffixes are supported. This is a hint, not proof of the physical button
+   count: verify it and change the selection if needed. Unknown, unavailable,
+   disabled, ambiguous, unsupported or combined event entities may produce no
+   suggestion; `-` means no suggestion and the default is two. A manual switch
+   ID is not inspected. You can return to device selection from this screen.
+   The chosen count cannot be changed later in this setup; existing saved
+   circuits are not changed.
 2. Select the event format. For **Home Assistant event entity**, the assistant
    uses `state_changed` and finds enabled, live event entities registered to
    the selected device, including a Matter device that exposes suitable event

@@ -60,14 +60,18 @@
         "description": "{summary}\n\nMissing switch or button source: {sources}\nMissing lights or invalid color temperature limits: {lights}\nMissing services: {services}\nInvalid service data or response-only service: {data}\nMissing targets: {targets}\n\nValidation does not execute actions or verify physical events. To edit, select return to review.",
         "data": { "active": "Activate after saving", "review_again": "Return to review without saving" }
       },
+      "button_count": {
+        "title": "Number of buttons",
+        "description": "Suggestion from consistently numbered available event entities: {suggestion}. '-' means no reliable suggestion; the default is 2. Verify the physical device and choose 1, 2, or 4 buttons. The count cannot be changed later in this setup.",
+        "data": { "button_count": "Number of buttons", "back_to_device": "Return to device selection" }
+      },
       "user": {
         "title": "Universal Smart Dimmer",
         "description": "Choose a Home Assistant device or enter the switch ID from its events. Select exactly one.",
         "data": {
           "name": "Name",
           "device_id": "Home Assistant device",
-          "switch_id": "Manual switch ID",
-          "button_count": "Number of buttons"
+          "switch_id": "Manual switch ID"
         }
       }
     },

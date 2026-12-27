@@ -137,6 +137,15 @@ def default_for(schema, field):
     return next(key.default for key in schema if key == field)
 
 
+async def start_setup(flow, values):
+    values = dict(values)
+    count = values.pop("button_count")
+    result = await flow.async_step_user(values)
+    if result["step_id"] != "button_count":
+        return result
+    return await flow.async_step_button_count({"button_count": count})
+
+
 @pytest.mark.parametrize("device_id,switch_id,expected", [
     ("device123", "", "device123"),
     ("", "switch.custom", "switch.custom"),
@@ -150,7 +159,7 @@ def test_setup_accepts_one_device_or_manual_identifier(options_flow, device_id, 
         flow.hass = options_flow.hass
         form = await flow.async_step_user()
         assert form["data_schema"]["device_id"].kind == "device"
-        result = await flow.async_step_user({
+        result = await start_setup(flow, {
             "name": "Room", "device_id": device_id, "switch_id": switch_id, "button_count": 2
         })
         if expected is None:
@@ -164,6 +173,152 @@ def test_setup_accepts_one_device_or_manual_identifier(options_flow, device_id, 
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("entities,expected", [
+    ([("event.remote_button_1", "ready", ["single_press"], False)], 1),
+    ([(f"event.remote_button_{i}", "ready", ["press", "release"], False) for i in range(1, 3)], 2),
+    ([(f"event.push_button_battery_powered_taste_{i}_2", "ready",
+       ["multi_press_1", "multi_press_2", "multi_press_3", "long_press", "long_release"], False)
+      for i in range(1, 5)], 4),
+    ([(f"event.remote_button_{i}", "ready", ["press"], False) for i in range(1, 4)], None),
+    ([("event.remote_button_1", "ready", ["press"], False),
+      ("event.remote_button_3", "ready", ["press"], False)], None),
+    ([("event.remote_button_1", "ready", ["press"], False),
+      ("event.remote_button_2", "unavailable", ["press"], False)], None),
+    ([("event.remote_button_1", "ready", ["press"], False),
+      ("event.remote_button_2", "unknown", ["press"], False)], None),
+    ([("event.remote_button_1", "ready", ["press"], False),
+      ("event.remote_button_2", None, ["press"], False)], None),
+    ([("event.remote_button_1", "ready", ["press"], False),
+      ("event.remote_button_2", "ready", ["press"], True)], None),
+    ([("event.remote_button_1", "ready", ["press", "system_restart"], False)], None),
+    ([("event.remote_button_1", "ready", ["button_1", "button_2"], False)], None),
+    ([("event.remote_button_1", "ready", ["press"], False),
+      ("event.remote_button_2", "ready", ["hold"], False)], None),
+    ([("event.remote_button_1", "ready", ["press"], False),
+      ("event.remote_button_left", "ready", ["press"], False)], None),
+    ([("event.remote_button_1", "ready", ["press"], False),
+      ("event.remote_taste_1", "ready", ["press"], False)], None),
+    ([("event.remote_action", "ready", ["button_1", "button_2"], False)], None),
+    ([("event.remote_button_1", "ready", ["press"], False),
+      ("event.remote_system", "ready", ["restart"], False)], 1),
+    ([("event.remote_button_1", "ready", ["press"], False),
+      ("event.remote_action", "ready", ["button_1", "button_2"], False)], None),
+    ([("event.remote_button_1", "ready", ["press"], False),
+      ("event.remote_action", "ready", ["single_press"], False)], None),
+    ([("event.remote_system_button_1", "ready", ["press"], False)], None),
+    ([("event.remote_button_1", "ready", ["press"], False),
+      ("event.remote_system_button_1", "ready", ["press"], False)], 1),
+])
+def test_button_count_suggestion_is_conservative(options_flow, monkeypatch, entities, expected):
+    async def run():
+        module = sys.modules["custom_components.universal_smart_dimmer.config_flow"]
+        registry = sys.modules["homeassistant.helpers.entity_registry"]
+        monkeypatch.setattr(registry, "async_entries_for_device", lambda registry, device_id: [
+            SimpleNamespace(entity_id=entity_id, disabled_by="user" if disabled else None)
+            for entity_id, _, _, disabled in entities
+        ] if device_id == "device123" else [])
+        states = {
+            entity_id: SimpleNamespace(state=state, attributes={"event_types": events})
+            for entity_id, state, events, _ in entities if state is not None
+        }
+        options_flow.hass.states.get = states.get
+        flow = module.UniversalSmartDimmerConfigFlow()
+        flow.hass = options_flow.hass
+        initial = await flow.async_step_user()
+        assert "button_count" not in initial["data_schema"]
+        form = await flow.async_step_user({"name": "Room", "device_id": "device123"})
+        assert form["step_id"] == "button_count"
+        assert form["description_placeholders"]["suggestion"] == (str(expected) if expected else "-")
+        assert default_for(form["data_schema"], "button_count") == (expected or 2)
+
+    asyncio.run(run())
+
+
+def test_diagnostic_entities_are_not_counted_as_buttons(options_flow, monkeypatch):
+    async def run():
+        module = sys.modules["custom_components.universal_smart_dimmer.config_flow"]
+        registry = sys.modules["homeassistant.helpers.entity_registry"]
+        monkeypatch.setattr(registry, "async_entries_for_device", lambda registry, device_id: [
+            SimpleNamespace(entity_id="event.remote_button_1", disabled_by=None, entity_category=None),
+            SimpleNamespace(entity_id="event.remote_button_2", disabled_by=None, entity_category="diagnostic"),
+        ])
+        options_flow.hass.states.get = lambda entity_id: SimpleNamespace(
+            state="ready", attributes={"event_types": ["single_press"]}
+        )
+        flow = module.UniversalSmartDimmerConfigFlow()
+        flow.hass = options_flow.hass
+        form = await flow.async_step_user({"name": "Room", "device_id": "device123"})
+        assert form["description_placeholders"]["suggestion"] == "1"
+
+    asyncio.run(run())
+
+
+def test_button_count_can_be_corrected_and_preserves_selection(options_flow, monkeypatch):
+    async def run():
+        module = sys.modules["custom_components.universal_smart_dimmer.config_flow"]
+        registry = sys.modules["homeassistant.helpers.entity_registry"]
+        monkeypatch.setattr(registry, "async_entries_for_device", lambda registry, device_id: [
+            SimpleNamespace(entity_id=f"event.remote_button_{i}", disabled_by=None)
+            for i in range(1, 5)
+        ])
+        options_flow.hass.states.get = lambda entity_id: SimpleNamespace(
+            state="ready", attributes={"event_types": ["single_press"]}
+        )
+        flow = module.UniversalSmartDimmerConfigFlow()
+        flow.hass = options_flow.hass
+        form = await flow.async_step_user({"name": "Room", "device_id": "device123"})
+        assert default_for(form["data_schema"], "button_count") == 4
+        invalid = await flow.async_step_button_count({"button_count": 3})
+        assert invalid["errors"]["base"] == "invalid_button_count"
+        assert not hasattr(flow, "_draft")
+        form = await flow.async_step_button_count({"back_to_device": True})
+        assert default_for(form["data_schema"], "device_id") == "device123"
+        assert default_for(form["data_schema"], "name") == "Room"
+        await flow.async_step_user({"name": "Room", "device_id": "device123"})
+        result = await flow.async_step_button_count({"button_count": 2})
+        assert result["step_id"] == "source"
+        assert len(flow._draft["buttons"]) == 2
+        assert flow._draft["switch_id"] == "device123"
+        await flow.async_step_setup_source({"event_source": "event_entity"})
+        result = await flow.async_step_setup_finish({"active": False})
+        assert len(result["data"]["buttons"]) == 2
+
+    asyncio.run(run())
+
+
+def test_missing_device_during_count_selection_does_not_create_draft(options_flow, monkeypatch):
+    async def run():
+        module = sys.modules["custom_components.universal_smart_dimmer.config_flow"]
+        flow = module.UniversalSmartDimmerConfigFlow()
+        flow.hass = options_flow.hass
+        await flow.async_step_user({"name": "Room", "device_id": "device123"})
+        monkeypatch.setattr(module.device_registry, "async_get", lambda hass: SimpleNamespace(
+            async_get=lambda device_id: None
+        ))
+        result = await flow.async_step_button_count({"button_count": 2})
+        assert result["errors"]["base"] == "unknown_device"
+        assert not hasattr(flow, "_draft")
+        form = await flow.async_step_button_count({"back_to_device": True})
+        assert default_for(form["data_schema"], "device_id") == "device123"
+
+    asyncio.run(run())
+
+
+def test_manual_switch_id_has_no_inferred_count(options_flow):
+    async def run():
+        module = sys.modules["custom_components.universal_smart_dimmer.config_flow"]
+        flow = module.UniversalSmartDimmerConfigFlow()
+        flow.hass = options_flow.hass
+        result = await flow.async_step_user({"name": "Room", "switch_id": "manual.switch"})
+        assert result["description_placeholders"]["suggestion"] == "-"
+        assert default_for(result["data_schema"], "button_count") == 2
+        await flow.async_step_button_count({"button_count": 1})
+        assert flow._draft["switch_id"] == "manual.switch"
+        assert len(flow._draft["buttons"]) == 1
+
+    asyncio.run(run())
+
+
 def test_guided_setup_creates_reviewed_configuration_with_shared_editors(options_flow):
     async def run():
         module = sys.modules["custom_components.universal_smart_dimmer.config_flow"]
@@ -172,7 +327,7 @@ def test_guided_setup_creates_reviewed_configuration_with_shared_editors(options
         flow.hass.services = SimpleNamespace(async_services_for_domain=lambda domain: {
             "turn_on": SimpleNamespace(schema=None, supports_response=None)
         } if domain == "light" else {})
-        result = await flow.async_step_user({
+        result = await start_setup(flow, {
             "name": "Room", "switch_id": "switch.custom", "button_count": 2
         })
         assert result["step_id"] == "source"
@@ -248,7 +403,7 @@ def test_guided_setup_reports_invalid_references_and_keeps_draft_for_correction(
         flow = module.UniversalSmartDimmerConfigFlow()
         flow.hass = options_flow.hass
         flow.hass.services = SimpleNamespace(async_services_for_domain=lambda domain: {})
-        await flow.async_step_user({"name": "Room", "switch_id": "manual", "button_count": 2})
+        await start_setup(flow, {"name": "Room", "switch_id": "manual", "button_count": 2})
         await flow.async_step_source({"event_source": "generic", "event_types": ["remote_event"]})
         await flow.async_step_setup_actions()
         await flow.async_step_action({"button": "button_1", "event": "single_press"})
@@ -279,10 +434,10 @@ def test_guided_setup_rejects_missing_selected_device_and_dimming_conflict(optio
         module = sys.modules["custom_components.universal_smart_dimmer.config_flow"]
         flow = module.UniversalSmartDimmerConfigFlow()
         flow.hass = options_flow.hass
-        assert (await flow.async_step_user({
+        assert (await start_setup(flow, {
             "name": "Room", "device_id": "missing", "button_count": 2
         }))["errors"]["base"] == "unknown_device"
-        await flow.async_step_user({"name": "Room", "device_id": "device123", "button_count": 2})
+        await start_setup(flow, {"name": "Room", "device_id": "device123", "button_count": 2})
         await flow.async_step_source({"event_source": "generic", "event_types": ["remote_event"]})
         await flow.async_step_setup_actions()
         await flow.async_step_action({"button": "button_1", "event": "hold"})
@@ -306,7 +461,7 @@ def test_guided_setup_rechecks_device_and_edits_switch_without_losing_draft(opti
         module = sys.modules["custom_components.universal_smart_dimmer.config_flow"]
         flow = module.UniversalSmartDimmerConfigFlow()
         flow.hass = options_flow.hass
-        await flow.async_step_user({"name": "Room", "device_id": "device123", "button_count": 2})
+        await start_setup(flow, {"name": "Room", "device_id": "device123", "button_count": 2})
         await flow.async_step_source({"event_source": "generic", "event_types": ["remote_event"]})
         await flow.async_step_button({"button": "button_1"})
         await flow.async_step_button_source({"source_id": "left"})
@@ -334,7 +489,7 @@ def test_guided_setup_rechecks_unused_profile_light_before_saving(options_flow):
         module = sys.modules["custom_components.universal_smart_dimmer.config_flow"]
         flow = module.UniversalSmartDimmerConfigFlow()
         flow.hass = options_flow.hass
-        await flow.async_step_user({"name": "Room", "switch_id": "manual", "button_count": 1})
+        await start_setup(flow, {"name": "Room", "switch_id": "manual", "button_count": 1})
         await flow.async_step_source({"event_source": "generic", "event_types": ["remote_event"]})
         await flow.async_step_setup_dimming()
         await flow.async_step_profile_create({"profile_id": "room"})
@@ -389,7 +544,7 @@ def test_new_setup_does_not_offer_or_accept_matter_bus_source(options_flow):
         module = sys.modules["custom_components.universal_smart_dimmer.config_flow"]
         flow = module.UniversalSmartDimmerConfigFlow()
         flow.hass = options_flow.hass
-        form = await flow.async_step_user({"name": "Room", "switch_id": "manual", "button_count": 1})
+        form = await start_setup(flow, {"name": "Room", "switch_id": "manual", "button_count": 1})
         assert form["data_schema"]["event_source"].config["options"] == ["generic", "event_entity"]
         original = deepcopy(flow._draft)
         rejected = await flow.async_step_source({"event_source": "matter", "event_types": ["remote_event"]})
@@ -464,7 +619,7 @@ def test_source_conflict_can_be_corrected_after_accepting_suggestions(options_fl
         if wizard:
             flow = module.UniversalSmartDimmerConfigFlow()
             flow.hass = options_flow.hass
-            await flow.async_step_user({"name": "Room", "device_id": "device123", "button_count": 2})
+            await start_setup(flow, {"name": "Room", "device_id": "device123", "button_count": 2})
             await flow.async_step_source({"event_source": "event_entity"})
         else:
             flow = options_flow
@@ -722,7 +877,7 @@ def test_reviewed_source_suggestions_copy_only_when_confirmed(options_flow, monk
         if wizard:
             flow = module.UniversalSmartDimmerConfigFlow()
             flow.hass = options_flow.hass
-            await flow.async_step_user({"name": "Room", "device_id": "device123", "button_count": 4})
+            await start_setup(flow, {"name": "Room", "device_id": "device123", "button_count": 4})
             menu = await flow.async_step_source({"event_source": "event_entity"})
             assert "summary" in menu["description_placeholders"]
             data = flow._draft
@@ -838,7 +993,7 @@ def test_empty_suggestions_require_explicitly_saving_only_current_button(options
         if wizard:
             flow = module.UniversalSmartDimmerConfigFlow()
             flow.hass = options_flow.hass
-            await flow.async_step_user({"name": "Room", "device_id": "device123", "button_count": 2})
+            await start_setup(flow, {"name": "Room", "device_id": "device123", "button_count": 2})
             await flow.async_step_source({"event_source": "event_entity"})
         else:
             flow = options_flow
@@ -876,7 +1031,7 @@ def test_suggestions_support_button_number_before_instance_suffix(options_flow, 
         if wizard:
             flow = module.UniversalSmartDimmerConfigFlow()
             flow.hass = options_flow.hass
-            await flow.async_step_user({"name": "Room", "device_id": "device123", "button_count": 4})
+            await start_setup(flow, {"name": "Room", "device_id": "device123", "button_count": 4})
             await flow.async_step_source({"event_source": "event_entity"})
         else:
             flow = options_flow
@@ -922,7 +1077,7 @@ def test_source_suggestions_recheck_changes_without_losing_draft(options_flow, m
         if wizard:
             flow = module.UniversalSmartDimmerConfigFlow()
             flow.hass = options_flow.hass
-            await flow.async_step_user({"name": "Room", "device_id": "device123", "button_count": 2})
+            await start_setup(flow, {"name": "Room", "device_id": "device123", "button_count": 2})
             await flow.async_step_source({"event_source": "event_entity"})
         else:
             flow = options_flow
@@ -1318,7 +1473,7 @@ def test_remove_individual_actions_preserves_draft_and_other_assignments(options
         if wizard:
             flow = module.UniversalSmartDimmerConfigFlow()
             flow.hass = options_flow.hass
-            await flow.async_step_user({"name": "Room", "switch_id": "manual", "button_count": 2})
+            await start_setup(flow, {"name": "Room", "switch_id": "manual", "button_count": 2})
             await flow.async_step_source({"event_source": "generic", "event_types": ["remote_event"]})
             flow._setup_stage = "actions"
             data = flow._draft
