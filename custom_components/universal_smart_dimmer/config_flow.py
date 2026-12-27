@@ -48,12 +48,10 @@ def _source_suggestions(
     data: dict[str, Any], template_button: str, template_source: str,
     choices: dict[str, list[str]],
 ) -> list[tuple[str, str]]:
-    """Propose only unassigned, uniquely numbered sources with matching events."""
-    source_match = re.fullmatch(r"(.*_)([0-9]+)", template_source)
+    """Propose unassigned sources only when their numbering position is unambiguous."""
     button_match = re.fullmatch(r"button_([1-9][0-9]*)", template_button)
-    if not source_match or not button_match or int(source_match[2]) != int(button_match[1]):
+    if not button_match:
         return []
-    prefix = source_match[1]
     template_events = choices.get(template_source)
     mappings = data.get("execution_parameters", {}).get("event_entity_mappings", {})
     if not template_events or not isinstance(mappings, dict):
@@ -61,26 +59,37 @@ def _source_suggestions(
     if any(event not in template_events for event in mappings.get(template_source, {})):
         return []
     used = {button.get("source_id") for button in data["buttons"]}
-    numbered: dict[int, list[str]] = {}
-    for source in choices:
-        match = re.fullmatch(re.escape(prefix) + r"([0-9]+)", source)
-        if match:
-            numbered.setdefault(int(match[1]), []).append(source)
-    if len(numbered.get(int(button_match[1]), [])) != 1:
-        return []
-    result = []
-    for button in data["buttons"]:
-        match = re.fullmatch(r"button_([1-9][0-9]*)", button["button_id"])
-        if button.get("source_id") or not match:
+    possible = []
+    for token in re.finditer(r"(?<=_)[0-9]+(?=_|$)", template_source):
+        if int(token.group()) != int(button_match[1]):
             continue
-        candidates = numbered.get(int(match[1]), [])
-        if len(candidates) != 1:
+        prefix, suffix = template_source[:token.start()], template_source[token.end():]
+        numbered: dict[int, list[str]] = {}
+        for source in choices:
+            match = re.fullmatch(re.escape(prefix) + r"([0-9]+)" + re.escape(suffix), source)
+            if match:
+                numbered.setdefault(int(match[1]), []).append(source)
+        if len(numbered.get(int(button_match[1]), [])) != 1:
             continue
-        source = candidates[0]
-        if source in used or source in mappings or set(choices[source]) != set(template_events):
-            continue
-        result.append((button["button_id"], source))
-    return result
+        suggestions = []
+        has_other_source = False
+        for button in data["buttons"]:
+            match = re.fullmatch(r"button_([1-9][0-9]*)", button["button_id"])
+            if not match or button["button_id"] == template_button:
+                continue
+            candidates = numbered.get(int(match[1]), [])
+            if len(candidates) != 1:
+                continue
+            source = candidates[0]
+            if set(choices[source]) != set(template_events):
+                continue
+            has_other_source = True
+            if button.get("source_id") or source in used or source in mappings:
+                continue
+            suggestions.append((button["button_id"], source))
+        if has_other_source:
+            possible.append(suggestions)
+    return possible[0] if len(possible) == 1 else []
 
 
 def _dimming_settings(values: dict[str, Any], direction: str, color_mode: str) -> dict[str, Any]:
@@ -163,6 +172,9 @@ class _CircuitEditor:
     async def async_step_source(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         data = self._data()
         params = data.get("execution_parameters", {})
+        source_options = ["generic", "event_entity"]
+        if params.get("event_source") == "matter":
+            source_options.append("matter")
         errors: dict[str, str] = {}
         if user_input is not None:
             raw_names = user_input.get("event_types")
@@ -178,7 +190,7 @@ class _CircuitEditor:
                 or len(set(names)) != len(names)
             ):
                 errors["base"] = "invalid_event_types"
-            elif source not in ("generic", "matter", "event_entity"):
+            elif source not in source_options:
                 errors["base"] = "invalid_input"
             else:
                 params = dict(params)
@@ -186,12 +198,15 @@ class _CircuitEditor:
                 data["execution_parameters"] = params
                 return self._save(data)
 
+        selected_source = (user_input or {}).get("event_source", params.get("event_source", "generic"))
+        if selected_source not in source_options:
+            selected_source = params.get("event_source", "generic")
         schema = vol.Schema(
             {
                 vol.Required(
                     "event_source",
-                    default=(user_input or {}).get("event_source", params.get("event_source", "generic")),
-                ): selector.SelectSelector({"options": ["generic", "matter", "event_entity"], "translation_key": "event_source"}),
+                    default=selected_source,
+                ): selector.SelectSelector({"options": source_options, "translation_key": "event_source"}),
                 vol.Optional(
                     "event_types",
                     default=(user_input or {}).get("event_types", params.get("event_types", [])),
@@ -389,6 +404,8 @@ class _CircuitEditor:
         if user_input is not None:
             if not isinstance(user_input.get("apply_suggestions"), bool):
                 errors["base"] = "invalid_input"
+            elif user_input["apply_suggestions"] and not suggestions:
+                errors["base"] = "no_source_suggestions"
             else:
                 if user_input["apply_suggestions"]:
                     mappings = data["execution_parameters"]["event_entity_mappings"]

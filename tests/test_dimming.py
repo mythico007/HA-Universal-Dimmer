@@ -365,6 +365,34 @@ def test_configured_post_hold_filter_prevents_single_action_after_dimming():
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("stored_in_options", [False, True])
+def test_existing_matter_bus_source_still_dispatches_legacy_alias(stored_in_options):
+    async def run():
+        hass = FakeHass()
+        data = create_circuit_config("Room", "switch.test", 1, "id").to_dict()
+        data["active"] = True
+        data["execution_parameters"] = {"event_source": "matter", "event_types": ["legacy_event"]}
+        data["buttons"][0].update(
+            source_id="key_1",
+            event_actions={"single_press": [{"service": "light.turn_on", "data": {"brightness": 23}}]},
+        )
+        if stored_in_options:
+            initial = create_circuit_config("Room", "switch.test", 1, "id").to_dict()
+            entry = SimpleNamespace(entry_id="entry", data=initial, options={"circuit": data})
+        else:
+            entry = SimpleNamespace(entry_id="entry", data=data, options={})
+        await async_setup_entry(hass, entry)
+        await hass.bus.fire("legacy_event", {
+            "device_id": "switch.test", "button_id": "key_1", "event": "initial_press",
+        })
+        await asyncio.wait_for(hass.services.called.wait(), 1)
+        assert hass.services.calls[0][2] == 23
+        assert (entry.options.get("circuit") or entry.data) == data
+        await async_unload_entry(hass, entry)
+
+    asyncio.run(run())
+
+
 def test_unload_awaits_hold_cancellation_and_reload_does_not_duplicate_listeners():
     async def run():
         hass = FakeHass()

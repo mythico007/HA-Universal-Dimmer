@@ -75,6 +75,7 @@ async def async_setup_entry(hass: "HomeAssistant", entry: "ConfigEntry") -> bool
     }
 
     source_normalizer = EventSourceNormalizer()
+    # Keep aliases for existing Matter bus configurations; new setups cannot select them.
     source_normalizer.register_source(
         "matter",
         {

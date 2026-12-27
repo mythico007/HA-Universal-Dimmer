@@ -20,9 +20,11 @@ manufacturer's buttons send the same events.
 
 Automatic interpretation of arbitrary vendor events and device triggers,
 full Home Assistant script actions, and multi-light dimming profiles are not
-supported. Matter aliases are experimental. The real Home Assistant frontend,
-minimum supported version, and broad physical-device compatibility have not
-yet been verified; see [Release readiness](#release-readiness).
+supported. The experimental Matter bus adapter is retained only for existing
+configurations; Matter devices with Home Assistant event entities can still use
+the event-entity source. The real Home Assistant frontend, minimum supported
+version, and broad physical-device compatibility have not yet been verified;
+see [Release readiness](#release-readiness).
 
 ## Requirements
 
@@ -73,8 +75,8 @@ installation through HACS has not been verified end to end.
 
 The event adapter can subscribe to configured Home Assistant bus event types,
 filter by switch and button source IDs, and map known event names to normalized
-button events. Matter aliases are preliminary and have not been verified
-against real devices.
+button events. Existing Matter bus configurations retain their preliminary
+aliases, which have not been verified against real devices.
 
 For an active circuit with event sources and actions already present in its
 configuration, each event runs its enabled Home Assistant actions in order.
@@ -101,9 +103,9 @@ the example below; devices can behave differently.
    matching switch ID manually (not both), and choose one, two or four buttons.
 2. Select the event format. For **Home Assistant event entity**, the assistant
    uses `state_changed` and finds enabled, live event entities registered to
-   the selected device. Alternatively, select `generic` or experimental
-   `matter` and enter the observed event bus types, for example
-   `my_switch_event`.
+   the selected device, including a Matter device that exposes suitable event
+   entities. Alternatively, select `generic` and enter the observed event bus
+   types, for example `my_switch_event`.
 3. Choose **Assign a button source** and select a logical button. For event
    entities choose a discovered entity, or enter its ID manually; it must still
    be an event entity registered to the selected device, for example
@@ -119,11 +121,14 @@ the example below; devices can behave differently.
    event entities, after mapping one button you can opt to suggest sources for
    the other buttons using that mapping. Review the proposed sources **and**
    copied event meanings, then explicitly confirm them; leaving confirmation
-   off saves only the current button. Suggestions require numbered entity IDs
-   with the same prefix and corresponding logical button numbers, unique
+   off saves only the current button. Suggestions require entity IDs with a
+   uniquely identifiable numbered segment corresponding to the logical button
+   number, the same surrounding text (including any instance suffix), unique
    candidates, identical advertised event sets, and a template mapping with
-   no retained unadvertised events. Already assigned buttons and sources with
-   saved mappings are never overwritten. Numbering and
+   no retained unadvertised events. If no unambiguous suggestions are found,
+   leave the apply option off to save the current button, then assign other
+   sources individually. Already assigned buttons and sources with saved
+   mappings are never overwritten. Numbering and
    matching event names do not prove physical button order or event meaning:
    verify each on the device before confirming. Bus-event sources have no
    automatic suggestions and must be assigned individually.
@@ -216,6 +221,16 @@ the example below; devices can behave differently.
 After setup, open the integration's **Configure** button under
 **Settings > Devices & services** to use the same editors. Changes to a saved
 entry retain other assignments and reload the integration.
+
+Existing configurations with the experimental `matter` bus source continue
+to use their saved event types, button sources and Matter aliases; they are not
+silently converted. Their event-source editor labels this choice **Matter bus
+(legacy only)** and allows it to be retained or edited. It is not available for
+new configurations or after switching that circuit to another source and
+saving. Changing sources does not translate event meanings or button IDs:
+verify and update them before activation. In particular, a generic bus source
+does not apply the Matter-specific aliases. Back up the configuration before
+switching if you may need to restore the previous source.
 
 The action editor accepts service calls only, not device actions, automation
 building blocks, response variables, or templates. Unsupported fields are

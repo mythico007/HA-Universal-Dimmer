@@ -1,11 +1,11 @@
 {
   "config": {
     "step": {
-      "source": {"title": "Event source", "description": "For event entities, the state_changed bus event is selected automatically. Otherwise add the event bus types emitted by the switch.", "data": {"event_source": "Event format", "event_types": "Event types"}},
+      "source": {"title": "Event source", "description": "For event entities, state_changed is selected automatically; otherwise add the bus types emitted by the switch. Existing Matter bus sources are legacy only. If changed and saved, Matter cannot be selected again; event meanings and button sources may need remapping.", "data": {"event_source": "Event format", "event_types": "Event types"}},
       "button": {"title": "Choose a button", "description": "Current button sources (- means unassigned):\n\n{summary}", "data": {"button": "Button"}},
       "button_source": {"title": "Button source ID", "description": "Current button sources (- means unassigned):\n\n{summary}\n\nAlready assigned entities are excluded from the list. To reuse one, return to button selection and clear its current assignment first. Select a discovered event entity or enter its ID. For bus events enter button_id, subtype, or endpoint_id. Use Clear assignment to unassign.", "data": {"source_id": "Source ID", "discovered_entity": "Discovered event entity", "clear_source": "Clear this button's assignment", "back_to_buttons": "Return to button selection without saving this edit"}},
       "event_entity_mapping": {"title": "Map event entity types", "description": "Choose a normalized event for each source event below. Unknown names default to Ignore; map only meanings verified for this device. (!) means the source no longer advertises that name. Select Ignore to remove a mapping. The optional post-hold filter can also discard a genuine single press within one second of release.\n\n{summary}", "data": {"suggest_other_buttons": "Suggest sources for other buttons using this mapping", "suppress_after_hold": "Ignore the first single press within one second after a hold"}},
-      "source_suggestions": {"title": "Review button source suggestions", "description": "Verify every physical button and event meaning before applying. Numbered entity IDs do not prove physical button order. Only unassigned buttons with matching advertised events are proposed; '-' means none were found. Existing sources and mappings are not overwritten.\n\nSources:\n{summary}\n\nEvent mapping to copy:\n{mapping}", "data": {"apply_suggestions": "Apply the proposed sources and event mapping"}},
+      "source_suggestions": {"title": "Review button source suggestions", "description": "Verify every physical button and event meaning before applying. Numbered entity IDs do not prove physical button order. Only unassigned buttons with matching advertised events are proposed; '-' means none were found. Existing sources and mappings are not overwritten. If there are no suggestions, leave the apply option off to save the current button only.\n\nSources:\n{summary}\n\nEvent mapping to copy:\n{mapping}", "data": {"apply_suggestions": "Apply the proposed sources and event mapping"}},
       "action": {"title": "Choose a button event", "description": "Only Home Assistant service actions can be saved. Device actions and automation building blocks are not supported.", "data": {"button": "Button", "event": "Event"}},
       "action_list": {"title": "Ordered actions", "description": "Choose service actions such as light.turn_on. Device actions, automation blocks, templates, and response variables cannot be saved. Test actually executes enabled actions without saving. To remove an individual action, select the removal option and continue; confirm the selection, then save in this editor.", "data": {"actions": "Actions", "test_only": "Run a test without saving", "remove_one": "Select an action to remove", "reload_existing": "Discard this draft and reload the current assignment", "replace_unsupported": "Replace the existing assignment, including any unsupported fields"}},
       "action_remove": {"title": "Select an action to remove", "description": "Select one action and continue, or return to the editor without removing anything.", "data": {"action_index": "Action", "back_to_editor": "Return to the editor"}},
@@ -78,6 +78,7 @@
       "invalid_event_mapping": "The event mapping is invalid. No changes were saved.",
       "event_types_changed": "The advertised events changed. Review the refreshed mapping; nothing was saved.",
       "source_suggestions_changed": "Available sources changed. Review the refreshed suggestions; nothing was saved.",
+      "no_source_suggestions": "No unambiguous unassigned sources were found. Leave the apply option off to save only this button, then assign others individually.",
       "source_suggestions_conflict": "The configuration changed while reviewing suggestions. Submit to choose a button again; this edit was not saved.",
       "source_suggestions_template_changed": "The template source or its advertised events changed. Submit to choose a button again; this edit was not saved.",
       "invalid_actions": "Nothing was saved. Remove unsupported actions, fields, templates, or response variables, and use only service actions.",
@@ -119,7 +120,7 @@
       },
       "source": {
         "title": "Event source",
-        "description": "For event entities, the state_changed bus event is selected automatically. Otherwise add the event bus types emitted by the switch.",
+        "description": "For event entities, state_changed is selected automatically; otherwise add the bus types emitted by the switch. Existing Matter bus sources are legacy only. If changed and saved, Matter cannot be selected again; event meanings and button sources may need remapping.",
         "data": { "event_source": "Event format", "event_types": "Event types" }
       },
       "button": {
@@ -133,7 +134,7 @@
         "data": { "source_id": "Source ID", "discovered_entity": "Discovered event entity", "clear_source": "Clear this button's assignment", "back_to_buttons": "Return to button selection without saving this edit" }
       },
       "event_entity_mapping": {"title": "Map event entity types", "description": "Choose a normalized event for each source event below. Unknown names default to Ignore; map only meanings verified for this device. (!) means the source no longer advertises that name. Select Ignore to remove a mapping. The optional post-hold filter can also discard a genuine single press within one second of release.\n\n{summary}", "data": {"suggest_other_buttons": "Suggest sources for other buttons using this mapping", "suppress_after_hold": "Ignore the first single press within one second after a hold"}},
-      "source_suggestions": {"title": "Review button source suggestions", "description": "Verify every physical button and event meaning before applying. Numbered entity IDs do not prove physical button order. Only unassigned buttons with matching advertised events are proposed; '-' means none were found. Existing sources and mappings are not overwritten.\n\nSources:\n{summary}\n\nEvent mapping to copy:\n{mapping}", "data": {"apply_suggestions": "Apply the proposed sources and event mapping"}},
+      "source_suggestions": {"title": "Review button source suggestions", "description": "Verify every physical button and event meaning before applying. Numbered entity IDs do not prove physical button order. Only unassigned buttons with matching advertised events are proposed; '-' means none were found. Existing sources and mappings are not overwritten. If there are no suggestions, leave the apply option off to save the current button only.\n\nSources:\n{summary}\n\nEvent mapping to copy:\n{mapping}", "data": {"apply_suggestions": "Apply the proposed sources and event mapping"}},
       "action": {
         "title": "Choose a button event",
         "description": "Only Home Assistant service actions can be saved. Device actions and automation building blocks are not supported.",
@@ -257,6 +258,7 @@
       "invalid_event_mapping": "The event mapping is invalid. No changes were saved.",
       "event_types_changed": "The advertised events changed. Review the refreshed mapping; nothing was saved.",
       "source_suggestions_changed": "Available sources changed. Review the refreshed suggestions; nothing was saved.",
+      "no_source_suggestions": "No unambiguous unassigned sources were found. Leave the apply option off to save only this button, then assign others individually.",
       "source_suggestions_conflict": "The configuration changed while reviewing suggestions. Submit to choose a button again; this edit was not saved.",
       "source_suggestions_template_changed": "The template source or its advertised events changed. Submit to choose a button again; this edit was not saved.",
       "invalid_actions": "Nothing was saved. Remove unsupported actions, fields, templates, or response variables, and use only service actions.",
@@ -280,7 +282,7 @@
     "profile_assignment": { "options": { "remove": "Remove dimming" } },
     "direction": { "options": { "brighten": "Brighten", "dim": "Dim" } },
     "color_mode": { "options": { "brightness": "Brightness", "color_temp": "Color temperature", "rgb": "RGB" } },
-    "event_source": { "options": { "generic": "Generic", "matter": "Matter (experimental)", "event_entity": "Home Assistant event entity" } },
+    "event_source": { "options": { "generic": "Generic", "matter": "Matter bus (legacy only)", "event_entity": "Home Assistant event entity" } },
     "event_mapping": { "options": { "ignore": "Ignore", "single_press": "Single press", "double_press": "Double press", "triple_press": "Triple press", "before_hold": "Before hold", "hold": "Hold", "after_hold": "Release" } },
     "event_type": {
       "options": {

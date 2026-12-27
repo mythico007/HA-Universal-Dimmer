@@ -8,6 +8,13 @@
   after a hold and release. A genuine fast press can also be suppressed.
 - Added activation checks for configured color-temperature endpoints when
   the light reports usable Kelvin limits, and an inactive-circuit matrix hint.
+- Removed the experimental Matter bus source from new configuration choices.
+  Existing Matter bus configurations retain their aliases and can still be
+  edited; after switching to another source they cannot be newly selected.
+  Matter devices exposing Home Assistant event entities remain supported.
+- Fixed event-source suggestions for entity IDs with an instance suffix after
+  the button number. Ambiguous numbering is not proposed, and attempting to
+  apply an empty suggestion list now shows an explanation.
 
 ### Limited live observations
 

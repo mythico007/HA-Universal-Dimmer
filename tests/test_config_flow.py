@@ -384,6 +384,73 @@ def test_source_and_button_assignment_validate_and_preserve_existing_options(opt
     asyncio.run(run())
 
 
+def test_new_setup_does_not_offer_or_accept_matter_bus_source(options_flow):
+    async def run():
+        module = sys.modules["custom_components.universal_smart_dimmer.config_flow"]
+        flow = module.UniversalSmartDimmerConfigFlow()
+        flow.hass = options_flow.hass
+        form = await flow.async_step_user({"name": "Room", "switch_id": "manual", "button_count": 1})
+        assert form["data_schema"]["event_source"].config["options"] == ["generic", "event_entity"]
+        original = deepcopy(flow._draft)
+        rejected = await flow.async_step_source({"event_source": "matter", "event_types": ["remote_event"]})
+        assert rejected["errors"]["base"] == "invalid_input"
+        assert default_for(rejected["data_schema"], "event_source") == "generic"
+        assert flow._draft == original
+        assert (await flow.async_step_source({"event_source": "event_entity"}))["step_id"] == "setup_buttons"
+        assert flow._draft["execution_parameters"]["event_types"] == ["state_changed"]
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("stored_in_options", [False, True])
+def test_existing_matter_source_can_be_retained_but_not_reselected(options_flow, stored_in_options):
+    async def run():
+        flow = options_flow
+        data = deepcopy(flow.config_entry.data)
+        data["execution_parameters"] = {
+            "event_source": "matter", "event_types": ["old_event"], "other": "retained",
+        }
+        data["buttons"][0]["source_id"] = "key_1"
+        if stored_in_options:
+            flow.config_entry.options = {"circuit": data, "other": "retained"}
+        else:
+            flow.config_entry.data = data
+        form = await flow.async_step_source()
+        assert form["data_schema"]["event_source"].config["options"] == ["generic", "event_entity", "matter"]
+        assert default_for(form["data_schema"], "event_source") == "matter"
+        save(flow, await flow.async_step_source({"event_source": "matter", "event_types": ["old_event"]}))
+        assert flow.config_entry.options["circuit"] == data
+        save(flow, await flow.async_step_source({"event_source": "generic", "event_types": ["other_event"]}))
+        current = deepcopy(flow.config_entry.options)
+        assert current["circuit"]["buttons"] == data["buttons"]
+        assert current["circuit"]["execution_parameters"]["other"] == "retained"
+        form = await flow.async_step_source()
+        assert form["data_schema"]["event_source"].config["options"] == ["generic", "event_entity"]
+        rejected = await flow.async_step_source({"event_source": "matter", "event_types": ["old_event"]})
+        assert rejected["errors"]["base"] == "invalid_input"
+        assert flow.config_entry.options == current
+
+    asyncio.run(run())
+
+
+def test_active_legacy_matter_configuration_can_still_be_saved(options_flow):
+    async def run():
+        flow = options_flow
+        data = flow.config_entry.data
+        data["active"] = True
+        data["execution_parameters"] = {"event_source": "matter", "event_types": ["old_event"]}
+        data["buttons"][0]["source_id"] = "key_1"
+        data["buttons"][0]["event_actions"]["single_press"] = [{"service": "light.turn_on"}]
+        flow.hass.services = SimpleNamespace(async_services_for_domain=lambda domain: {
+            "turn_on": SimpleNamespace(schema=None, supports_response=None)
+        } if domain == "light" else {})
+        original = deepcopy(data)
+        save(flow, await flow.async_step_source({"event_source": "matter", "event_types": ["old_event"]}))
+        assert flow.config_entry.options["circuit"] == original
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("wizard", [False, True])
 def test_source_conflict_can_be_corrected_after_accepting_suggestions(options_flow, monkeypatch, wizard):
     async def run():
@@ -727,6 +794,124 @@ def test_suggestions_exclude_ambiguous_mismatched_and_saved_sources(options_flow
     assert module._source_suggestions(data, "button_1", "event.switch_1", choices) == []
 
 
+def test_suggestions_reject_ambiguous_number_positions(options_flow):
+    module = sys.modules["custom_components.universal_smart_dimmer.config_flow"]
+    data = create_circuit_config("Room", "device123", 4, "circuit").to_dict()
+    data["buttons"][1]["source_id"] = "event.switch_2_2"
+    data["execution_parameters"]["event_entity_mappings"] = {
+        "event.switch_2_2": {"press": "single_press"},
+    }
+    choices = {
+        "event.switch_2_2": ["press"],
+        "event.switch_1_2": ["press"],
+        "event.switch_2_1": ["press"],
+    }
+    assert module._source_suggestions(data, "button_2", "event.switch_2_2", choices) == []
+    data["buttons"][0]["source_id"] = "event.switch_2_1"
+    assert module._source_suggestions(data, "button_2", "event.switch_2_2", choices) == []
+
+
+def test_suffixed_suggestions_preserve_assigned_buttons_and_existing_mappings(options_flow):
+    module = sys.modules["custom_components.universal_smart_dimmer.config_flow"]
+    data = create_circuit_config("Room", "device123", 4, "circuit").to_dict()
+    data["buttons"][0]["source_id"] = "event.switch_1_2"
+    data["buttons"][2]["source_id"] = "event.switch_3_2"
+    data["execution_parameters"]["event_entity_mappings"] = {
+        "event.switch_1_2": {"press": "single_press"},
+        "event.switch_4_2": {"press": "hold"},
+    }
+    choices = {f"event.switch_{i}_2": ["press"] for i in range(1, 5)}
+    before = deepcopy(data)
+    assert module._source_suggestions(data, "button_1", "event.switch_1_2", choices) == [
+        ("button_2", "event.switch_2_2")
+    ]
+    assert data == before
+
+
+@pytest.mark.parametrize("wizard", [False, True])
+def test_empty_suggestions_require_explicitly_saving_only_current_button(options_flow, monkeypatch, wizard):
+    async def run():
+        module = sys.modules["custom_components.universal_smart_dimmer.config_flow"]
+        monkeypatch.setattr(module, "discover_event_entities", lambda hass, device: {
+            "event.switch_1": ["press"],
+        })
+        if wizard:
+            flow = module.UniversalSmartDimmerConfigFlow()
+            flow.hass = options_flow.hass
+            await flow.async_step_user({"name": "Room", "device_id": "device123", "button_count": 2})
+            await flow.async_step_source({"event_source": "event_entity"})
+        else:
+            flow = options_flow
+            flow.config_entry.data["switch_id"] = "device123"
+            save(flow, await flow.async_step_source({"event_source": "event_entity"}))
+        before = flow._data()
+        await flow.async_step_button({"button": "button_1"})
+        await flow.async_step_button_source({"discovered_entity": "event.switch_1"})
+        review = await flow.async_step_event_entity_mapping({
+            "event_1": "single_press", "suggest_other_buttons": True,
+        })
+        assert review["description_placeholders"]["summary"] == "-"
+        error = await flow.async_step_source_suggestions({"apply_suggestions": True})
+        assert error["errors"]["base"] == "no_source_suggestions"
+        assert flow._data() == before
+        result = await flow.async_step_source_suggestions({"apply_suggestions": False})
+        if not wizard:
+            save(flow, result)
+        assert flow._data()["buttons"][0]["source_id"] == "event.switch_1"
+        assert flow._data()["buttons"][1]["source_id"] is None
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("wizard", [False, True])
+@pytest.mark.parametrize("template_number", [1, 2])
+def test_suggestions_support_button_number_before_instance_suffix(options_flow, monkeypatch, wizard, template_number):
+    async def run():
+        module = sys.modules["custom_components.universal_smart_dimmer.config_flow"]
+        choices = {
+            f"event.push_button_battery_powered_taste_{i}_2": ["press", "release"]
+            for i in range(1, 5)
+        }
+        monkeypatch.setattr(module, "discover_event_entities", lambda hass, device: choices)
+        if wizard:
+            flow = module.UniversalSmartDimmerConfigFlow()
+            flow.hass = options_flow.hass
+            await flow.async_step_user({"name": "Room", "device_id": "device123", "button_count": 4})
+            await flow.async_step_source({"event_source": "event_entity"})
+        else:
+            flow = options_flow
+            flow.config_entry.data = create_circuit_config("Room", "device123", 4, "circuit").to_dict()
+            flow.config_entry.data["active"] = False
+            save(flow, await flow.async_step_source({"event_source": "event_entity"}))
+        await flow.async_step_button({"button": f"button_{template_number}"})
+        await flow.async_step_button_source({
+            "discovered_entity": f"event.push_button_battery_powered_taste_{template_number}_2"
+        })
+        review = await flow.async_step_event_entity_mapping({
+            "event_1": "hold", "event_2": "after_hold", "suggest_other_buttons": True,
+        })
+        for i in range(1, 5):
+            if i != template_number:
+                assert f"taste\\_{i}\\_2" in review["description_placeholders"]["summary"]
+        result = await flow.async_step_source_suggestions({"apply_suggestions": True})
+        if wizard:
+            assert result["step_id"] == "setup_buttons"
+            saved = (await flow.async_step_setup_finish({"active": False}))["data"]
+        else:
+            save(flow, result)
+            saved = flow.config_entry.options["circuit"]
+        assert [button["source_id"] for button in saved["buttons"]] == [
+            f"event.push_button_battery_powered_taste_{i}_2" for i in range(1, 5)
+        ]
+        assert all(
+            saved["execution_parameters"]["event_entity_mappings"][f"event.push_button_battery_powered_taste_{i}_2"]
+            == {"press": "hold", "release": "after_hold"}
+            for i in range(1, 5)
+        )
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("change", ["candidate", "template", "configuration"])
 @pytest.mark.parametrize("wizard", [False, True])
 def test_source_suggestions_recheck_changes_without_losing_draft(options_flow, monkeypatch, change, wizard):
@@ -763,6 +948,8 @@ def test_source_suggestions_recheck_changes_without_losing_draft(options_flow, m
             assert result["description_placeholders"]["summary"] == "-"
             assert default_for(result["data_schema"], "apply_suggestions") is False
             result = await flow.async_step_source_suggestions({"apply_suggestions": True})
+            assert result["errors"]["base"] == "no_source_suggestions"
+            result = await flow.async_step_source_suggestions({"apply_suggestions": False})
             if wizard:
                 assert result["step_id"] == "setup_buttons"
             else:
