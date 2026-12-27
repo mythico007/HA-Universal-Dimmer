@@ -239,3 +239,49 @@ def test_event_entity_dispatch_requires_configured_vendor_mapping():
     assert convert("event.left", "single_press") is None
     assert convert("event.right", "single_press") is None
     assert convert("event.old", "single_press").button_id == "button_3"
+
+
+def test_post_hold_single_filter_is_opt_in_per_entity_and_expires(monkeypatch):
+    from types import SimpleNamespace
+
+    now = [100.0]
+    monkeypatch.setattr("custom_components.universal_smart_dimmer.event_adapter.time.monotonic", lambda: now[0])
+    mapping = {"press": "single_press", "hold": "hold", "release": "after_hold"}
+    adapter = HomeAssistantButtonEventAdapter(
+        EventSourceNormalizer(), "event_entity",
+        {"event.left": mapping, "event.right": mapping}, {"event.left"},
+    )
+    sources = {"event.left": "button_1", "event.right": "button_2"}
+    counter = 0
+
+    def send(entity, raw, old_state="unknown"):
+        nonlocal counter
+        counter += 1
+        return adapter._normalize_entity_event({
+            "entity_id": entity,
+            "old_state": SimpleNamespace(state=old_state),
+            "new_state": SimpleNamespace(
+                state=f"2026-01-01T00:00:{counter:02}+00:00",
+                attributes={"event_type": raw},
+            ),
+        }, "device", sources)
+
+    assert send("event.left", "press").event_type.value == "single_press"
+    assert send("event.left", "release").event_type.value == "after_hold"
+    assert send("event.left", "press").event_type.value == "single_press"
+    assert send("event.left", "hold").event_type.value == "hold"
+    assert send("event.right", "hold").event_type.value == "hold"
+    assert send("event.left", "release").event_type.value == "after_hold"
+    assert send("event.right", "release").event_type.value == "after_hold"
+    now[0] += 0.25
+    assert send("event.right", "press").event_type.value == "single_press"
+    assert send("event.left", "press") is None
+    assert send("event.left", "press").event_type.value == "single_press"
+    send("event.left", "hold")
+    send("event.left", "release")
+    now[0] += 1.01
+    assert send("event.left", "press").event_type.value == "single_press"
+    send("event.left", "hold")
+    send("event.left", "release")
+    assert send("event.left", "press", old_state="unavailable") is None
+    assert send("event.left", "press").event_type.value == "single_press"

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import datetime
 import logging
+import time
 from typing import TYPE_CHECKING, Callable
 
 from .domain import (
@@ -28,10 +29,14 @@ class HomeAssistantButtonEventAdapter:
         source_normalizer: EventSourceNormalizer,
         source_name: str,
         event_entity_mappings: Mapping[str, Mapping[str, str] | None] | None = None,
+        suppress_after_hold: set[str] | None = None,
     ) -> None:
         self.source_normalizer = source_normalizer
         self.source_name = source_name
         self._event_entity_mappings = event_entity_mappings or {}
+        self._suppress_after_hold = suppress_after_hold or set()
+        self._held_entities: set[str] = set()
+        self._released_at: dict[str, float] = {}
         self._base_adapter = ButtonEventAdapter()
         self._subscriptions: list[Callable[[], None]] = []
 
@@ -127,6 +132,8 @@ class HomeAssistantButtonEventAdapter:
         def unsubscribe_all() -> None:
             nonlocal active
             active = False
+            self._held_entities.clear()
+            self._released_at.clear()
             for unsubscribe in tuple(self._subscriptions):
                 unsubscribe()
             self._subscriptions.clear()
@@ -139,9 +146,17 @@ class HomeAssistantButtonEventAdapter:
     ) -> NormalizedButtonEvent | None:
         entity_id = payload.get("entity_id")
         button_id = button_source_ids.get(entity_id) if isinstance(entity_id, str) else None
+        if not button_id:
+            return None
         old = payload.get("old_state")
         new = payload.get("new_state")
-        if not button_id or old is None or new is None:
+        if entity_id in self._suppress_after_hold and (
+            old is None or new is None
+            or new.state in ("unknown", "unavailable") or old.state == "unavailable"
+        ):
+            self._held_entities.discard(entity_id)
+            self._released_at.pop(entity_id, None)
+        if old is None or new is None:
             return None
         if new.state in ("unknown", "unavailable") or old.state == new.state:
             return None
@@ -162,4 +177,18 @@ class HomeAssistantButtonEventAdapter:
                 entity_id,
             )
             return None
+        if entity_id in self._suppress_after_hold:
+            if event_type == EventType.HOLD:
+                self._held_entities.add(entity_id)
+                self._released_at.pop(entity_id, None)
+            elif event_type == EventType.AFTER_HOLD:
+                if entity_id in self._held_entities:
+                    self._released_at[entity_id] = time.monotonic()
+                else:
+                    self._released_at.pop(entity_id, None)
+                self._held_entities.discard(entity_id)
+            elif event_type == EventType.SINGLE_PRESS:
+                released_at = self._released_at.pop(entity_id, None)
+                if released_at is not None and time.monotonic() - released_at <= 1.0:
+                    return None
         return NormalizedButtonEvent(switch_id=switch_id, button_id=button_id, event_type=event_type)

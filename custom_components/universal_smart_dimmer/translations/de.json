@@ -4,7 +4,7 @@
       "source": {"title": "Ereignisquelle", "description": "Für Ereignisentitäten wird state_changed automatisch gewählt. Für Busereignisse die vom Schalter gesendeten Ereignistypen hinzufügen.", "data": {"event_source": "Ereignisformat", "event_types": "Ereignistypen"}},
       "button": {"title": "Taste auswählen", "description": "Aktuelle Tastenquellen (- bedeutet nicht zugeordnet):\n\n{summary}", "data": {"button": "Taste"}},
       "button_source": {"title": "Tastenquellen-ID", "description": "Aktuelle Tastenquellen (- bedeutet nicht zugeordnet):\n\n{summary}\n\nBereits anderen Tasten zugeordnete Entitäten stehen nicht zur Auswahl. Um eine solche Quelle zu verwenden, zur Tastenauswahl zurückkehren und zuerst ihre bisherige Zuordnung entfernen. Eine entdeckte Ereignisentität auswählen oder ihre ID eingeben. Für Busereignisse button_id, subtype oder endpoint_id eingeben. Zum Entfernen der Zuordnung die entsprechende Option auswählen.", "data": {"source_id": "Quellen-ID", "discovered_entity": "Entdeckte Ereignisentität", "clear_source": "Zuordnung dieser Taste entfernen", "back_to_buttons": "Zur Tastenauswahl zurückkehren, ohne diese Bearbeitung zu speichern"}},
-      "event_entity_mapping": {"title": "Ereignistypen zuordnen", "description": "Für jedes Quellereignis unten ein normalisiertes Ereignis auswählen. Unbekannte Namen sind zunächst auf Ignorieren gesetzt; nur für dieses Gerät überprüfte Bedeutungen zuordnen. (!) markiert einen nicht mehr angebotenen Namen. Ignorieren entfernt die Zuordnung.\n\n{summary}", "data": {"suggest_other_buttons": "Quellen für weitere Tasten anhand dieser Zuordnung vorschlagen"}},
+      "event_entity_mapping": {"title": "Ereignistypen zuordnen", "description": "Für jedes Quellereignis unten ein normalisiertes Ereignis auswählen. Unbekannte Namen sind zunächst auf Ignorieren gesetzt; nur für dieses Gerät überprüfte Bedeutungen zuordnen. (!) markiert einen nicht mehr angebotenen Namen. Ignorieren entfernt die Zuordnung. Der optionale Filter kann auch einen echten Einzelklick innerhalb einer Sekunde nach dem Loslassen verwerfen.\n\n{summary}", "data": {"suggest_other_buttons": "Quellen für weitere Tasten anhand dieser Zuordnung vorschlagen", "suppress_after_hold": "Ersten Einzelklick innerhalb einer Sekunde nach dem Halten ignorieren"}},
       "source_suggestions": {"title": "Tastenquellen-Vorschläge prüfen", "description": "Vor der Übernahme jede physische Taste und Ereignisbedeutung prüfen. Nummerierte Entitäts-IDs beweisen nicht die Reihenfolge der physischen Tasten. Vorgeschlagen werden nur unbelegte Tasten mit identischen angebotenen Ereignissen; '-' bedeutet, dass keine gefunden wurden. Bestehende Quellen und Zuordnungen werden nicht überschrieben.\n\nQuellen:\n{summary}\n\nZu kopierende Ereigniszuordnung:\n{mapping}", "data": {"apply_suggestions": "Vorgeschlagene Quellen und Ereigniszuordnung übernehmen"}},
       "action": {"title": "Tastenereignis auswählen", "description": "Es können nur Home-Assistant-Dienstaktionen gespeichert werden. Geräteaktionen und Automatisierungsbausteine werden nicht unterstützt.", "data": {"button": "Taste", "event": "Ereignis"}},
       "action_list": {"title": "Aktionsreihenfolge", "description": "Dienstaktionen wie light.turn_on auswählen. Geräteaktionen, Automatisierungsbausteine, Templates und Antwortvariablen können nicht gespeichert werden. Der Test führt aktive Aktionen tatsächlich aus, ohne sie zu speichern. Zum Entfernen einer einzelnen Aktion die entsprechende Option auswählen und fortfahren; die Auswahl bestätigen und anschließend hier speichern.", "data": {"actions": "Aktionen", "test_only": "Test ohne Speichern ausführen", "remove_one": "Eine zu entfernende Aktion auswählen", "reload_existing": "Diesen Entwurf verwerfen und aktuelle Zuordnung laden", "replace_unsupported": "Bestehende Zuordnung einschließlich nicht unterstützter Felder ersetzen"}},
@@ -13,13 +13,13 @@
       "action_save_confirm": {"title": "Entfernte Aktionen bestätigen", "description": "Die bearbeitete Liste enthält weniger gespeicherte Aktionen. Zum Speichern bestätigen oder ohne Bestätigung zum Editor zurückkehren.", "data": {"confirm": "Bearbeitete Aktionsliste speichern"}},
       "action_test_success": {"title": "Aktionstest erfolgreich", "description": "Alle aktiven Aktionen wurden ausgeführt. Änderungen wurden nicht gespeichert; weiter führt zurück zum Editor."},
       "guided_dimming": {"title": "Taste zum Dimmen auswählen", "description": "Der Assistent erstellt eine eigenständige Dimmzuordnung und ersetzt ein gegebenenfalls zugewiesenes Profil.", "data": {"button": "Taste"}},
-      "guided_dimming_mode": {"title": "Dimmmodus", "description": "Halten startet die Dimmung; das zugehörige Loslassen stoppt sie.", "data": {"direction": "Richtung", "color_mode": "Farbmodus"}},
-      "guided_dimming_settings": {"title": "Dimmeinstellungen", "description": "Eine vorhandene Lampe und den Dimmbereich auswählen. Die Lampenfähigkeiten werden beim Start der Dimmung geprüft.", "data": {"entity_id": "Lampe", "duration": "Dauer für gesamten Bereich (Sekunden)", "min_brightness": "Minimale Helligkeit", "max_brightness": "Maximale Helligkeit", "update_interval": "Aktualisierungsintervall (Sekunden)", "max_hold_seconds": "Sicherheitszeitlimit (Sekunden)", "start_kelvin": "Farbtemperatur bei minimaler Helligkeit (K)", "end_kelvin": "Farbtemperatur bei maximaler Helligkeit (K)", "start_rgb": "Farbe bei minimaler Helligkeit", "end_rgb": "Farbe bei maximaler Helligkeit"}},
+      "guided_dimming_mode": {"title": "Dimmmodus", "description": "Zuerst die geprüften Halte- und Loslassereignisse des Geräts zuordnen. Halten startet die Dimmung; das zugehörige Loslassen stoppt sie.", "data": {"direction": "Richtung", "color_mode": "Farbmodus"}},
+      "guided_dimming_settings": {"title": "Dimmeinstellungen", "description": "Eine vorhandene Lampe und den Dimmbereich auswählen. Kelvin-Endpunkte müssen innerhalb der gemeldeten Lampengrenzen liegen. Das Aktualisierungsintervall verzögert die erste Änderung; die Lampe kann später reagieren. Die Lampenfähigkeiten werden auch beim Start der Dimmung geprüft.", "data": {"entity_id": "Lampe", "duration": "Dauer für gesamten Bereich (Sekunden)", "min_brightness": "Minimale Helligkeit", "max_brightness": "Maximale Helligkeit", "update_interval": "Aktualisierungsintervall (Sekunden)", "max_hold_seconds": "Sicherheitszeitlimit (Sekunden)", "start_kelvin": "Farbtemperatur bei minimaler Helligkeit (K)", "end_kelvin": "Farbtemperatur bei maximaler Helligkeit (K)", "start_rgb": "Farbe bei minimaler Helligkeit", "end_rgb": "Farbe bei maximaler Helligkeit"}},
       "profile_create": {"title": "Profil erstellen", "description": "Eine eindeutige ID mit Kleinbuchstaben, Zahlen oder Unterstrichen eingeben.", "data": {"profile_id": "Profil-ID"}},
       "profile_edit": {"title": "Profil auswählen", "description": "Änderungen wirken auf alle Tasten, die dieses Profil verwenden.", "data": {"profile_id": "Profil"}},
       "profile_empty": {"title": "Keine Profile", "description": "Zuerst ein Profil erstellen."},
       "profile_mode": {"title": "Profil-Farbmodus", "data": {"color_mode": "Farbmodus"}},
-      "profile_settings": {"title": "Profileinstellungen", "description": "Eine vorhandene Lampe auswählen. Änderungen wirken auf alle zugeordneten Tasten.", "data": {"entity_id": "Lampe", "duration": "Dauer für gesamten Bereich (Sekunden)", "min_brightness": "Minimale Helligkeit", "max_brightness": "Maximale Helligkeit", "update_interval": "Aktualisierungsintervall (Sekunden)", "max_hold_seconds": "Sicherheitszeitlimit (Sekunden)", "start_kelvin": "Farbtemperatur bei minimaler Helligkeit (K)", "end_kelvin": "Farbtemperatur bei maximaler Helligkeit (K)", "start_rgb": "Farbe bei minimaler Helligkeit", "end_rgb": "Farbe bei maximaler Helligkeit"}},
+      "profile_settings": {"title": "Profileinstellungen", "description": "Eine vorhandene Lampe auswählen. Kelvin-Endpunkte müssen innerhalb ihrer gemeldeten Grenzen liegen. Das Aktualisierungsintervall verzögert die erste Änderung; die Lampe kann später reagieren. Änderungen wirken auf alle zugeordneten Tasten.", "data": {"entity_id": "Lampe", "duration": "Dauer für gesamten Bereich (Sekunden)", "min_brightness": "Minimale Helligkeit", "max_brightness": "Maximale Helligkeit", "update_interval": "Aktualisierungsintervall (Sekunden)", "max_hold_seconds": "Sicherheitszeitlimit (Sekunden)", "start_kelvin": "Farbtemperatur bei minimaler Helligkeit (K)", "end_kelvin": "Farbtemperatur bei maximaler Helligkeit (K)", "start_rgb": "Farbe bei minimaler Helligkeit", "end_rgb": "Farbe bei maximaler Helligkeit"}},
       "profile_assign": {"title": "Dimmung zuordnen oder entfernen", "description": "Das Zuordnen eines Profils ersetzt die bisherige Dimmung dieser Taste.", "data": {"button": "Taste", "profile": "Profil", "direction": "Richtung"}},
       "profile_delete": {"title": "Profil löschen", "description": "Ein verwendetes Profil kann nicht gelöscht werden.", "data": {"profile_id": "Profil"}},
       "setup_buttons": {
@@ -57,7 +57,7 @@
       },
       "setup_finish": {
         "title": "Prüfen und speichern",
-        "description": "{summary}\n\nFehlende Schalter- oder Tastenquelle: {sources}\nFehlende Lampen: {lights}\nFehlende Dienste: {services}\nUngültige Dienstdaten oder Dienst mit verpflichtender Antwort: {data}\nFehlende Ziele: {targets}\n\nDie Prüfung führt keine Aktionen aus und prüft keine physischen Ereignisse. Zum Bearbeiten zur Übersicht zurückkehren.",
+        "description": "{summary}\n\nFehlende Schalter- oder Tastenquelle: {sources}\nFehlende Lampen oder ungültige Farbtemperaturgrenzen: {lights}\nFehlende Dienste: {services}\nUngültige Dienstdaten oder Dienst mit verpflichtender Antwort: {data}\nFehlende Ziele: {targets}\n\nDie Prüfung führt keine Aktionen aus und prüft keine physischen Ereignisse. Zum Bearbeiten zur Übersicht zurückkehren.",
         "data": { "active": "Nach dem Speichern aktivieren", "review_again": "Ohne Speichern zur Übersicht zurückkehren" }
       },
       "user": {
@@ -132,7 +132,7 @@
         "description": "Aktuelle Tastenquellen (- bedeutet nicht zugeordnet):\n\n{summary}\n\nBereits anderen Tasten zugeordnete Entitäten stehen nicht zur Auswahl. Um eine solche Quelle zu verwenden, zur Tastenauswahl zurückkehren und zuerst ihre bisherige Zuordnung entfernen. Eine entdeckte Ereignisentität auswählen oder ihre ID eingeben. Für Busereignisse button_id, subtype oder endpoint_id eingeben. Zum Entfernen der Zuordnung die entsprechende Option auswählen.",
         "data": { "source_id": "Quellen-ID", "discovered_entity": "Entdeckte Ereignisentität", "clear_source": "Zuordnung dieser Taste entfernen", "back_to_buttons": "Zur Tastenauswahl zurückkehren, ohne diese Bearbeitung zu speichern" }
       },
-      "event_entity_mapping": {"title": "Ereignistypen zuordnen", "description": "Für jedes Quellereignis unten ein normalisiertes Ereignis auswählen. Unbekannte Namen sind zunächst auf Ignorieren gesetzt; nur für dieses Gerät überprüfte Bedeutungen zuordnen. (!) markiert einen nicht mehr angebotenen Namen. Ignorieren entfernt die Zuordnung.\n\n{summary}", "data": {"suggest_other_buttons": "Quellen für weitere Tasten anhand dieser Zuordnung vorschlagen"}},
+      "event_entity_mapping": {"title": "Ereignistypen zuordnen", "description": "Für jedes Quellereignis unten ein normalisiertes Ereignis auswählen. Unbekannte Namen sind zunächst auf Ignorieren gesetzt; nur für dieses Gerät überprüfte Bedeutungen zuordnen. (!) markiert einen nicht mehr angebotenen Namen. Ignorieren entfernt die Zuordnung. Der optionale Filter kann auch einen echten Einzelklick innerhalb einer Sekunde nach dem Loslassen verwerfen.\n\n{summary}", "data": {"suggest_other_buttons": "Quellen für weitere Tasten anhand dieser Zuordnung vorschlagen", "suppress_after_hold": "Ersten Einzelklick innerhalb einer Sekunde nach dem Halten ignorieren"}},
       "source_suggestions": {"title": "Tastenquellen-Vorschläge prüfen", "description": "Vor der Übernahme jede physische Taste und Ereignisbedeutung prüfen. Nummerierte Entitäts-IDs beweisen nicht die Reihenfolge der physischen Tasten. Vorgeschlagen werden nur unbelegte Tasten mit identischen angebotenen Ereignissen; '-' bedeutet, dass keine gefunden wurden. Bestehende Quellen und Zuordnungen werden nicht überschrieben.\n\nQuellen:\n{summary}\n\nZu kopierende Ereigniszuordnung:\n{mapping}", "data": {"apply_suggestions": "Vorgeschlagene Quellen und Ereigniszuordnung übernehmen"}},
       "action": {
         "title": "Tastenereignis auswählen",
@@ -146,12 +146,12 @@
       },
       "activation": {
         "title": "Schaltung aktivieren",
-        "description": "Das Deaktivieren erhält alle Zuordnungen. Beim Aktivieren werden konfigurierte Lampen, aktive Dienste, deren registrierte Schemata und Zielreferenzen geprüft, ohne Aktionen auszuführen.\n\nFehlende Quellen: {sources}\nFehlende Lampen: {lights}\nFehlende Dienste: {services}\nUngültige Dienstdaten oder Dienst mit verpflichtender Antwort: {data}\nFehlende Ziele: {targets}",
+        "description": "Eine inaktive Schaltung behält ihre Zuordnungen, führt aber keine Tastenaktionen oder Dimmung aus. Beim Aktivieren werden konfigurierte Lampen, verfügbare Kelvin-Grenzen, aktive Dienste, deren registrierte Schemata und Zielreferenzen geprüft, ohne Aktionen auszuführen oder physische Ereignisse zu prüfen.\n\nFehlende Quellen: {sources}\nFehlende Lampen oder ungültige Farbtemperaturgrenzen: {lights}\nFehlende Dienste: {services}\nUngültige Dienstdaten oder Dienst mit verpflichtender Antwort: {data}\nFehlende Ziele: {targets}",
         "data": { "active": "Aktiv" }
       },
       "save_inactive": {
         "title": "Als inaktiven Entwurf speichern",
-        "description": "Die aktive Konfiguration kann nicht gespeichert werden. Diese Änderung inaktiv speichern oder verwerfen und zum Menü zurückkehren.\n\nFehlende Quellen: {sources}\nFehlende Lampen: {lights}\nFehlende Dienste: {services}\nUngültige Aktionen: {data}\nFehlende Ziele: {targets}",
+        "description": "Die aktive Konfiguration kann nicht gespeichert werden. Diese Änderung inaktiv speichern oder verwerfen und zum Menü zurückkehren.\n\nFehlende Quellen: {sources}\nFehlende Lampen oder ungültige Farbtemperaturgrenzen: {lights}\nFehlende Dienste: {services}\nUngültige Aktionen: {data}\nFehlende Ziele: {targets}",
         "data": { "save_inactive": "Inaktiv speichern" }
       },
       "action_list": {
@@ -179,12 +179,12 @@
       },
       "guided_dimming_mode": {
         "title": "Dimmmodus",
-        "description": "Halten startet die Dimmung; das zugehörige Loslassen stoppt sie.",
+        "description": "Zuerst die geprüften Halte- und Loslassereignisse des Geräts zuordnen. Halten startet die Dimmung; das zugehörige Loslassen stoppt sie.",
         "data": { "direction": "Richtung", "color_mode": "Farbmodus" }
       },
       "guided_dimming_settings": {
         "title": "Dimmeinstellungen",
-        "description": "Eine vorhandene Lampe und den Dimmbereich auswählen. Die Lampenfähigkeiten werden beim Start der Dimmung geprüft.",
+        "description": "Eine vorhandene Lampe und den Dimmbereich auswählen. Kelvin-Endpunkte müssen innerhalb der gemeldeten Lampengrenzen liegen. Das Aktualisierungsintervall verzögert die erste Änderung; die Lampe kann später reagieren. Die Lampenfähigkeiten werden auch beim Start der Dimmung geprüft.",
         "data": {
           "entity_id": "Lampe", "duration": "Dauer für gesamten Bereich (Sekunden)",
           "min_brightness": "Minimale Helligkeit", "max_brightness": "Maximale Helligkeit",
@@ -228,7 +228,7 @@
       "profile_mode": { "title": "Profil-Farbmodus", "data": { "color_mode": "Farbmodus" } },
       "profile_settings": {
         "title": "Profileinstellungen",
-        "description": "Eine vorhandene Lampe auswählen. Änderungen wirken auf alle zugeordneten Tasten.",
+        "description": "Eine vorhandene Lampe auswählen. Kelvin-Endpunkte müssen innerhalb ihrer gemeldeten Grenzen liegen. Das Aktualisierungsintervall verzögert die erste Änderung; die Lampe kann später reagieren. Änderungen wirken auf alle zugeordneten Tasten.",
         "data": {
           "entity_id": "Lampe", "duration": "Dauer für gesamten Bereich (Sekunden)",
           "min_brightness": "Minimale Helligkeit", "max_brightness": "Maximale Helligkeit",

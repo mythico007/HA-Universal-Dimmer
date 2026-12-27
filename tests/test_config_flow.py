@@ -588,6 +588,34 @@ def test_vendor_event_mapping_is_explicit_and_preserves_unadvertised_mappings(op
     asyncio.run(run())
 
 
+def test_post_hold_filter_is_opt_in_and_can_be_removed(options_flow, monkeypatch):
+    async def run():
+        flow = options_flow
+        registry = sys.modules["homeassistant.helpers.entity_registry"]
+        monkeypatch.setattr(registry, "async_entries_for_device", lambda registry, device_id: [
+            SimpleNamespace(entity_id="event.left", disabled_by=None)
+        ])
+        flow.hass.states.get = lambda entity_id: SimpleNamespace(
+            attributes={"event_types": ["press", "hold", "release"]}
+        ) if entity_id == "event.left" else None
+        flow.config_entry.data["switch_id"] = "device123"
+        save(flow, await flow.async_step_source({"event_source": "event_entity"}))
+        await flow.async_step_button({"button": "button_1"})
+        form = await flow.async_step_button_source({"source_id": "event.left"})
+        assert default_for(form["data_schema"], "suppress_after_hold") is False
+        mapping = {"event_1": "single_press", "event_2": "hold", "event_3": "after_hold"}
+        save(flow, await flow.async_step_event_entity_mapping({**mapping, "suppress_after_hold": True}))
+        params = flow.config_entry.options["circuit"]["execution_parameters"]
+        assert params["event_entity_suppress_after_hold"] == {"event.left": True}
+        await flow.async_step_button({"button": "button_1"})
+        form = await flow.async_step_button_source({"source_id": "event.left"})
+        assert default_for(form["data_schema"], "suppress_after_hold") is True
+        save(flow, await flow.async_step_event_entity_mapping({**mapping, "suppress_after_hold": False}))
+        assert "event_entity_suppress_after_hold" not in flow.config_entry.options["circuit"]["execution_parameters"]
+
+    asyncio.run(run())
+
+
 def test_mapping_rejects_reordered_advertised_events_during_edit(options_flow, monkeypatch):
     async def run():
         flow = options_flow
@@ -771,6 +799,36 @@ def test_active_edits_require_live_validation_but_can_be_saved_inactive(options_
         assert flow.config_entry.options["circuit"]["buttons"][0]["event_actions"]["single_press"][0]["service"] == "missing.run"
         result = await flow.async_step_activation({"active": True})
         assert result["errors"]["base"] == "activation_invalid"
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(("start", "end", "invalid"), [
+    (2700, 6500, True), (2702, 6536, True), (2702, 6535, False),
+])
+def test_activation_checks_reported_dimming_kelvin_limits(options_flow, start, end, invalid):
+    async def run():
+        flow = options_flow
+        flow.hass.states.get = lambda entity_id: SimpleNamespace(attributes={
+            "min_color_temp_kelvin": 2702, "max_color_temp_kelvin": 6535,
+        }) if entity_id == "light.room" else None
+        flow.hass.services = SimpleNamespace(async_services_for_domain=lambda domain: {
+            "turn_on": SimpleNamespace(schema=None, supports_response=None)
+        })
+        data = flow.config_entry.data
+        data["execution_parameters"].update(event_source="generic", event_types=["test_event"])
+        data["buttons"][0]["source_id"] = "key_1"
+        data["buttons"][0]["dimming"] = {
+            "entity_id": "light.room", "direction": "dim", "color_mode": "color_temp",
+            "start_kelvin": start, "end_kelvin": end,
+        }
+        result = await flow.async_step_activation({"active": True})
+        if invalid:
+            assert result["errors"]["base"] == "activation_invalid"
+            assert "2702\\-6535 K" in result["description_placeholders"]["lights"]
+            assert not flow.config_entry.options
+        else:
+            assert result["type"] == "create_entry"
 
     asyncio.run(run())
 

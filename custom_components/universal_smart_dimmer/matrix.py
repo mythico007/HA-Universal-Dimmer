@@ -56,6 +56,7 @@ def matrix_snapshot(hass: Any) -> list[dict[str, Any]]:
                 button["_unsupported_events"] = unsupported
             item["buttons"] = data["buttons"]
             item["disabled"] = bool(entry.disabled_by)
+            item["active"] = data.get("active", True)
         entries.append(item)
     return entries
 

@@ -148,9 +148,17 @@ the example below; devices can behave differently.
    a first press that coincides with recovery can consequently be missed.
    On the tested device, `multi_press_1` was also emitted after `long_release`.
    These are separate raw events: if both are mapped, the latter is treated as
-   `single_press` too. Leave `multi_press_1` as **Ignore** when configuring
-   hold-to-dim unless you have verified that the resulting single-press action
-   is safe for that device.
+   `single_press` too and may run an action that changes the dimming result.
+   For event entities verified to emit this trailing event, the mapping form
+   offers an opt-in filter per source. After an observed `hold` and
+   `after_hold` from that source, it ignores the first normalized
+   `single_press` within one second. A genuine rapid press in that window can
+   also be ignored; subsequent presses are not filtered by that release.
+   The filter is off by default and is not copied to suggested sources, so
+   enable it separately for each affected source. Alternatively, leave
+   `multi_press_1` as **Ignore** when configuring hold-to-dim, but that also
+   prevents its normal single-press action. This filter is for event entities,
+   not generic or Matter bus events.
    Choose **Continue to actions** when the required button sources are assigned.
 4. Choose **Assign actions**, select a button and normalized event, and use the
    action editor to add and reorder service actions, for example `light.turn_on`
@@ -184,12 +192,16 @@ the example below; devices can behave differently.
    Use `dim` for decreasing brightness and `null` to remove the assignment.
    Times are seconds; `duration` describes the full range from minimum to
    maximum brightness, so a partial range takes proportionally less time.
-   Defaults are shown above. A button cannot combine dimming with enabled
+   Defaults are shown above, not recommendations for every device. The
+   `update_interval` is the delay between dimming updates, including before
+   the first update; actual service and device response can take longer. The
+   interval controls update frequency, not the configured full-range
+   `duration`. A button cannot combine dimming with enabled
    `hold` actions. Release (`after_hold`) stops the associated dimming
    automatically. For a device verified to emit `long_press` and
    `long_release` for a hold, map those raw events to `hold` and `after_hold`
    respectively. If it also emits `multi_press_1` after release, leave that
-   event ignored unless its additional action is known to be safe.
+   event ignored, or enable the optional post-hold filter described above.
 6. Choose **Review configuration**, return to edit the switch, sources,
    actions or dimming as needed, then choose **Validate and save**. Changing
    the button count requires restarting setup. Select whether the entry should
@@ -219,7 +231,9 @@ confirmed draft workflow above. If another editor changes the same assignment,
 your draft is retained but cannot overwrite it; copy any needed edits before
 explicitly reloading the current assignment. Administrators can also open **Universal
 Smart Dimmer** in the sidebar for a clickable button/event matrix and edit an
-assignment directly. The matrix uses Home Assistant's action selector when it
+assignment directly. An inactive circuit is marked in the matrix; its button
+presses do not execute actions or dimming until it is activated in the options.
+The matrix uses Home Assistant's action selector when it
 is already loaded; otherwise its built-in service editor supports ordering,
 entities, and JSON for advanced target fields and service data. Only supported
 service actions can be saved. Existing unsupported actions must be reviewed
@@ -232,9 +246,12 @@ deactivate in the options flow to save a draft with unresolved references.
 
 In the options action editor, **Run a test without
 saving** actually executes enabled service calls; it does not save the draft.
-Check the Home Assistant logs if a test fails. **Activate or deactivate** keeps
-the configuration and stops active holds when the entry reloads. Before
-activation, the integration checks assigned lights, enabled service
+Check the Home Assistant logs if a test fails. To enable a saved circuit,
+choose **Configure > Activate or deactivate**, select **Active**, and submit.
+An inactive circuit retains its configuration but does not execute button
+actions or dimming. Deactivation stops active holds when the entry reloads. Before
+activation, the integration checks assigned lights, configured color-temperature
+endpoints against available lamp limits, enabled service
 availability, registered service schemas and referenced entities, devices,
 areas, floors and labels without executing actions. They also check assigned
 button sources and discovered event-entity capabilities. Disabled actions are
@@ -310,11 +327,18 @@ This avoids an intentional color jump when reversing direction, even if the
 current color is not on the configured profile.
 
 The light must report a supported color mode and its current color. Color
-temperature mode additionally requires reported Kelvin limits and endpoints
-inside those limits. For a color profile, the current brightness must be
-within the configured brightness range. Unsupported or incomplete light state
-is logged and no dimming command is sent. Device capabilities are checked when
-the hold starts, not when the profile is saved.
+temperature mode additionally requires reported Kelvin limits and both
+endpoints inside those limits. Inspect the light entity's
+`min_color_temp_kelvin` and `max_color_temp_kelvin` attributes in Home
+Assistant's **Developer tools > States**; use the actual values for that
+light, not the example's `2700` and `6500`. For example, a light reporting a
+minimum of 2702 K cannot use 2700 K as an endpoint. Activation and active
+configuration edits check endpoints when valid limits are available; missing
+or incomplete capability information can still prevent dimming at runtime.
+For a color profile, the current brightness must be within the configured
+brightness range. The current light color and remaining capabilities are
+checked when the hold starts; unsupported or incomplete state is logged and
+no dimming command is sent.
 
 Discovery of arbitrary device triggers and bus payloads, automatic
 interpretation of vendor event names, full Home Assistant script actions,
@@ -366,6 +390,10 @@ backlog or these entire sprints are complete.
 
 ## Troubleshooting
 
+- If nothing happens, check that the integration is loaded and the circuit is
+  active under **Configure > Activate or deactivate**. An inactive circuit
+  keeps its assignments but does not react. Resolve any issues listed when
+  activating it; validation does not prove that physical events are delivered.
 - If no events arrive, check the bus event type and payload using Home
   Assistant's developer event tools. The device/switch ID and button source ID
   must match the configured values. Explicitly map the advertised event entity
@@ -376,9 +404,26 @@ backlog or these entire sprints are complete.
 - If an action fails, check the Home Assistant log for the service and target.
   Active edits are checked, but external changes can invalidate a saved circuit.
 - If dimming does not start, verify that the light is on and reports brightness
-  and the selected color mode, and that hold and release are mapped correctly.
-  Kelvin endpoints must fall within the light's reported limits. After a
-  timeout or conflicting hold, release the button before trying again.
+  and the selected color mode. Observe the actual button events and verify
+  that the held gesture maps to `hold` and its release maps to `after_hold`.
+  Check both Kelvin endpoints against the light's reported limits as described
+  above, and check the log for dimming errors. After a timeout or conflicting
+  hold, release the button before trying again.
+- If the light changes during a hold but resets after release, check for a
+  separate trailing single-press event and its action. Verify the event on the
+  device before ignoring it or enabling the per-source post-hold filter; a
+  genuine quick press can also be suppressed.
+- If visible dimming starts late or continues briefly after release, compare
+  the physical gesture, observed hold/release events, `light.turn_on` service
+  calls, and light state updates. State updates can lag the actual light, and
+  a service call alone does not prove when the physical light changed. Check
+  other automations and Home Assistant logs too. In the dimming assistant or
+  assigned profile, try an appropriate `update_interval` on a non-critical
+  light: shorter intervals allow more frequent updates, while longer intervals
+  delay the first update and generally send fewer commands. Device and network
+  behavior can dominate either choice; observe the light and do not assume one
+  interval is best for every device. Profile changes affect every assigned button.
+  Commands already handed to Home Assistant can complete after release.
 - If the sidebar matrix cannot be opened, check that the integration is loaded
   and the user is an administrator. Its behavior in the real Home Assistant
   frontend remains unverified.

@@ -28,7 +28,7 @@ from .domain import (
     create_circuit_config,
     validate_circuit_config,
 )
-from .event_entities import configured_mapping, discover_event_entities
+from .event_entities import configured_mapping, discover_event_entities, suppress_single_after_hold
 from .validation import activation_issues as _activation_issues
 
 
@@ -288,6 +288,7 @@ class _CircuitEditor:
         errors: dict[str, str] = {}
         try:
             current = configured_mapping(params, source_id)
+            current_suppression = suppress_single_after_hold(params, source_id)
         except ValueError:
             return self.async_show_form(
                 step_id="event_entity_mapping", data_schema=vol.Schema({}),
@@ -307,9 +308,10 @@ class _CircuitEditor:
         options = ["ignore", *[event.value for event in EventType]]
         if user_input is not None and not errors:
             if (
-                set(user_input) - {"suggest_other_buttons"} != set(keys)
+                set(user_input) - {"suggest_other_buttons", "suppress_after_hold"} != set(keys)
                 or any(user_input[key] not in options for key in keys)
                 or not isinstance(user_input.get("suggest_other_buttons", False), bool)
+                or not isinstance(user_input.get("suppress_after_hold", current_suppression), bool)
             ):
                 errors["base"] = "invalid_event_mapping"
             else:
@@ -319,6 +321,15 @@ class _CircuitEditor:
                 mappings = dict(params.get("event_entity_mappings", {}))
                 mappings[source_id] = mapping
                 params["event_entity_mappings"] = mappings
+                suppressions = dict(params.get("event_entity_suppress_after_hold", {}))
+                if user_input.get("suppress_after_hold", current_suppression):
+                    suppressions[source_id] = True
+                else:
+                    suppressions.pop(source_id, None)
+                if suppressions:
+                    params["event_entity_suppress_after_hold"] = suppressions
+                else:
+                    params.pop("event_entity_suppress_after_hold", None)
                 data["execution_parameters"] = params
                 button = next(item for item in data["buttons"] if item["button_id"] == self._button_id)
                 button["available_events"] = [
@@ -338,6 +349,10 @@ class _CircuitEditor:
             for key, name in zip(keys, names)
         }
         fields[vol.Optional("suggest_other_buttons", default=False)] = bool
+        fields[vol.Optional(
+            "suppress_after_hold",
+            default=(user_input or {}).get("suppress_after_hold", current_suppression),
+        )] = bool
         summary = "\n".join(
             f"- {key}: {_markdown_text(name)}{' (!)' if name not in advertised else ''}"
             for key, name in zip(keys, names)

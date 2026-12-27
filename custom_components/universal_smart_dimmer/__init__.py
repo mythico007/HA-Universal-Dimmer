@@ -20,7 +20,7 @@ from .domain import (
     validate_circuit_config,
 )
 from .event_adapter import HomeAssistantButtonEventAdapter
-from .event_entities import configured_mapping
+from .event_entities import configured_mapping, suppress_single_after_hold
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -100,7 +100,13 @@ async def async_setup_entry(hass: "HomeAssistant", entry: "ConfigEntry") -> bool
         button.source_id: configured_mapping(circuit.execution_parameters, button.source_id)
         for button in circuit.buttons if button.source_id
     } if source_name == "event_entity" else {}
-    event_adapter = HomeAssistantButtonEventAdapter(source_normalizer, source_name, mappings)
+    filtered_entities = {
+        button.source_id for button in circuit.buttons
+        if button.source_id and suppress_single_after_hold(circuit.execution_parameters, button.source_id)
+    } if source_name == "event_entity" else set()
+    event_adapter = HomeAssistantButtonEventAdapter(
+        source_normalizer, source_name, mappings, filtered_entities
+    )
     sequencer = EventSequencer()
     dispatcher = HomeAssistantActionDispatcher(hass, circuit)
     tasks: set[asyncio.Task[None]] = set()

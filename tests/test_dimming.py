@@ -322,6 +322,49 @@ def test_event_entity_vendor_mapping_drives_hold_dimming_and_release():
     asyncio.run(run())
 
 
+def test_configured_post_hold_filter_prevents_single_action_after_dimming():
+    async def run():
+        hass = FakeHass()
+        data = create_circuit_config("Room", "device123", 1, "id").to_dict()
+        data["active"] = True
+        data["execution_parameters"] = {
+            "event_source": "event_entity",
+            "event_types": ["state_changed"],
+            "event_entity_mappings": {
+                "event.left": {"long_press": "hold", "long_release": "after_hold", "multi_press_1": "single_press"}
+            },
+            "event_entity_suppress_after_hold": {"event.left": True},
+        }
+        data["buttons"][0].update(
+            source_id="event.left",
+            dimming=config(direction="dim").to_dict(),
+            event_actions={"single_press": [{"service": "light.turn_on", "data": {"brightness": 23}}]},
+        )
+        entry = SimpleNamespace(entry_id="entry", data=data, options={})
+        await async_setup_entry(hass, entry)
+        callback = hass.bus.listeners["state_changed"][0]
+
+        async def send(old_time, new_time, raw):
+            await callback(SimpleNamespace(data={
+                "entity_id": "event.left",
+                "old_state": SimpleNamespace(state=old_time, attributes={}),
+                "new_state": SimpleNamespace(state=new_time, attributes={"event_type": raw}),
+            }, context=None))
+
+        await send("unknown", "2026-01-01T00:00:01+00:00", "long_press")
+        await asyncio.wait_for(hass.services.called.wait(), 1)
+        await send("2026-01-01T00:00:01+00:00", "2026-01-01T00:00:02+00:00", "long_release")
+        await send("2026-01-01T00:00:02+00:00", "2026-01-01T00:00:03+00:00", "multi_press_1")
+        await asyncio.sleep(0)
+        assert all(call[2] != 23 for call in hass.services.calls)
+        await send("2026-01-01T00:00:03+00:00", "2026-01-01T00:00:04+00:00", "multi_press_1")
+        await asyncio.sleep(0)
+        assert any(call[2] == 23 for call in hass.services.calls)
+        await async_unload_entry(hass, entry)
+
+    asyncio.run(run())
+
+
 def test_unload_awaits_hold_cancellation_and_reload_does_not_duplicate_listeners():
     async def run():
         hass = FakeHass()

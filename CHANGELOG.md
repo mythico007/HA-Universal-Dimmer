@@ -4,6 +4,27 @@
 
 - Fixed action-target validation during setup and editing on Home Assistant
   versions that removed the deprecated service target helper.
+- Added an optional per-event-entity filter for the first single press shortly
+  after a hold and release. A genuine fast press can also be suppressed.
+- Added activation checks for configured color-temperature endpoints when
+  the light reports usable Kelvin limits, and an inactive-circuit matrix hint.
+
+### Limited live observations
+
+On one Home Assistant 2026.12.3 setup with one switch and one Matter light, a
+trailing single-press event after release could run a separate action that
+reset the dimming result. The optional filter suppressed that observed event.
+The light reported a 2702 K minimum, so a 2700 K endpoint was invalid for that
+light.
+
+For combined brightness and color-temperature dimming, one button-2 comparison
+at a 0.5-second update interval produced a visible brightness change within
+about two seconds, according to the person watching the light. Service calls
+were observed during the hold, while a light state update arrived after release. Earlier
+tests at other intervals produced mixed observations, including delayed visible
+dimming. These individual observations do not establish the cause of the delay
+or a generally optimal interval; light-state feedback and physical response
+need not coincide.
 
 ## 0.1.0
 

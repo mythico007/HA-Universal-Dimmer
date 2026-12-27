@@ -7,6 +7,7 @@
       loading: "Loading assignments…", load_error: "Could not load assignments.", retry: "Reload",
       select: "Edit", dimming: "Dimming", stop: "Stop dimming", unsupported: "Unsupported event",
       disabled: "Disabled", off: "Disabled action", edit: "Edit assignment", save: "Save",
+      inactive: "This circuit is inactive. Button presses do not run actions or dimming. Correct the configuration and activate it in the integration options.",
       cancel: "Cancel", add: "Add service action", remove: "Remove", up: "Move up", down: "Move down",
       service: "Service", entities: "Entity IDs, separated by commas", data: "Service data (JSON object)",
       targets: "Other target fields (JSON object, excluding entity_id)", enabled: "Enabled",
@@ -31,6 +32,7 @@
       loading: "Zuordnungen werden geladen…", load_error: "Zuordnungen konnten nicht geladen werden.", retry: "Neu laden",
       select: "Bearbeiten", dimming: "Dimmen", stop: "Dimmen stoppen", unsupported: "Nicht unterstütztes Ereignis",
       disabled: "Deaktiviert", off: "Deaktivierte Aktion", edit: "Zuordnung bearbeiten", save: "Speichern",
+      inactive: "Diese Schaltung ist inaktiv. Tastendrücke führen keine Aktionen und kein Dimmen aus. Konfiguration korrigieren und in den Integrationsoptionen aktivieren.",
       cancel: "Abbrechen", add: "Dienstaktion hinzufügen", remove: "Entfernen", up: "Nach oben", down: "Nach unten",
       service: "Dienst", entities: "Entitäts-IDs, durch Kommas getrennt", data: "Dienstdaten (JSON-Objekt)",
       targets: "Weitere Zielfelder (JSON-Objekt, ohne entity_id)", enabled: "Aktiv",
@@ -396,6 +398,9 @@
         root.append(this._el("p", this._t(entry.error || "disabled"), { role: "alert" }));
         root.append(this._button(this._t("retry"), () => this._load()));
         return;
+      }
+      if (entry.active === false) {
+        root.append(this._el("p", this._t("inactive"), { role: "status" }));
       }
       const scroll = this._el("div", null, { class: "scroll" });
       const table = this._el("table", null, { id: "matrix", tabindex: "-1", "aria-label": this._t("title") });

@@ -24,8 +24,23 @@ def activation_issues(hass: Any, data: dict[str, Any]) -> dict[str, set[str]]:
     for button in circuit.buttons:
         dimming = circuit.resolve_dimming(button)
         if dimming is not None:
-            if hass.states.get(dimming.entity_id) is None:
+            light_state = hass.states.get(dimming.entity_id)
+            if light_state is None:
                 issues["lights"].add(dimming.entity_id)
+            elif dimming.color_mode == "color_temp":
+                attributes = getattr(light_state, "attributes", {})
+                minimum = attributes.get("min_color_temp_kelvin")
+                maximum = attributes.get("max_color_temp_kelvin")
+                if (
+                    type(minimum) is int and type(maximum) is int and minimum <= maximum
+                    and any(
+                        endpoint is None or not minimum <= endpoint <= maximum
+                        for endpoint in (dimming.start_kelvin, dimming.end_kelvin)
+                    )
+                ):
+                    issues["lights"].add(
+                        f"{button.button_id}/hold: {dimming.entity_id} ({minimum}-{maximum} K)"
+                    )
             if "turn_on" not in hass.services.async_services_for_domain("light"):
                 issues["services"].add(f"{button.button_id}/hold: light.turn_on")
         assigned = dimming is not None or any(
@@ -51,12 +66,13 @@ def activation_issues(hass: Any, data: dict[str, Any]) -> dict[str, set[str]]:
                 if event not in button.available_events and any(action.enabled for action in actions):
                     issues["sources"].add(f"{button.button_id}/{event.value}")
         if source == "event_entity" and assigned and button.source_id:
-            from .event_entities import configured_mapping, discover_event_entities
+            from .event_entities import configured_mapping, discover_event_entities, suppress_single_after_hold
 
             choices = discover_event_entities(hass, circuit.switch_id)
             advertised = choices.get(button.source_id, [])
             try:
                 mapping = configured_mapping(circuit.execution_parameters, button.source_id)
+                suppress_single_after_hold(circuit.execution_parameters, button.source_id)
             except ValueError:
                 mapping = {}
                 issues["sources"].add(button.source_id)

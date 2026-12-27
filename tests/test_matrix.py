@@ -58,8 +58,18 @@ def test_matrix_snapshot_preserves_data_and_reports_bad_entries(matrix_hass):
     before = deepcopy(entry.data)
     snapshot = matrix_snapshot(hass)
     assert snapshot[0]["buttons"][0]["_unsupported_events"] == ["single_press"]
+    assert snapshot[0]["active"] is False
     assert snapshot[1]["error"] == "legacy_config"
     assert entry.data == before
+
+
+def test_matrix_snapshot_uses_current_options_for_circuit_activation(matrix_hass):
+    hass, entry, _, _ = matrix_hass
+    active_data = deepcopy(entry.data)
+    active_data["active"] = True
+    entry.options["circuit"] = active_data
+    assert matrix_snapshot(hass)[0]["active"] is True
+    assert entry.data["active"] is False
 
 
 def test_matrix_saves_one_assignment_and_preserves_concurrent_unrelated_changes(matrix_hass):

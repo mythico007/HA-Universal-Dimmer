@@ -35,6 +35,17 @@ def configured_mapping(parameters: Mapping[str, object], entity_id: str) -> dict
     return result
 
 
+def suppress_single_after_hold(parameters: Mapping[str, object], entity_id: str) -> bool:
+    """Read an explicitly enabled per-entity post-hold filter."""
+    settings = parameters.get("event_entity_suppress_after_hold", {})
+    if not isinstance(settings, Mapping) or any(
+        not isinstance(key, str) or not isinstance(value, bool)
+        for key, value in settings.items()
+    ):
+        raise ValueError("Post-hold filters must map entity IDs to booleans")
+    return settings.get(entity_id, False)
+
+
 def discover_event_entities(hass: Any, device_id: str) -> dict[str, list[str]]:
     """List usable event entities registered to the selected device."""
     from homeassistant.helpers import entity_registry

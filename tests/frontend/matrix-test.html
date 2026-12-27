@@ -17,7 +17,7 @@
     data: { brightness: 30 }, metadata: { kept: true },
   };
   let entries = [{
-    entry_id: "entry", title: "Room", disabled: false,
+    entry_id: "entry", title: "Room", disabled: false, active: true,
     buttons: [
       { button_id: "button_1", name: "<img src=x>", available_events: [], dimming: null,
         event_actions: { single_press: [original] }, _unsupported_events: [] },
@@ -47,6 +47,14 @@
     assert(root.querySelector("h1").textContent === "Tastenbelegung", "German localization");
     assert(root.querySelectorAll("tbody td button").length === 12, "matrix dimensions");
     assert(!root.querySelector("img"), "button names must not inject HTML");
+    assert(!root.textContent.includes("Diese Schaltung ist inaktiv"), "active circuit has no inactive warning");
+    entries[0].active = false;
+    await panel._load();
+    assert(root.querySelector("[role=status]").textContent.includes("Diese Schaltung ist inaktiv"),
+      "inactive circuit warns that presses do not run actions");
+    assert(root.querySelectorAll("tbody td button").length === 12, "inactive circuit remains editable");
+    entries[0].active = true;
+    await panel._load();
     let first = root.querySelector("tbody td button");
     assert(first.getAttribute("aria-label").includes("Einfach drücken"), "accessible cell name");
     first.focus();
